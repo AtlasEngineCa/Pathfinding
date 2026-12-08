@@ -1,10 +1,12 @@
 package ca.atlasengine.pathfinding.internal.search;
 
 import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainCosts;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Vec;
+import net.minestom.server.instance.block.Block;
 
 /**
  * Decides which cell an entity actually arrives in when it moves one step in a
@@ -33,10 +35,15 @@ final class GroundEdges {
      */
     private static final double SURFACE_EPSILON = 0.001;
 
+    static final int LAZY_JUMP = -1;
+
     private final GroundNodeEvaluator evaluator;
     private final ClearanceProbe clearance;
     private final GroundCapabilities capabilities;
     private final BoundingBox box;
+    private final double jumpHeight;
+    private final boolean singleColumn;
+    private final boolean floats;
 
     GroundEdges(GroundNodeEvaluator evaluator, ClearanceProbe clearance,
                 GroundCapabilities capabilities) {
@@ -44,36 +51,71 @@ final class GroundEdges {
         this.clearance = clearance;
         this.capabilities = capabilities;
         this.box = evaluator.box;
+        this.jumpHeight = Math.max(DEFAULT_JUMP_HEIGHT, capabilities.maxStepHeight());
+        this.singleColumn = evaluator.width == 1 && evaluator.depth == 1;
+        this.floats = evaluator.profile.canFloat() || evaluator.isAmphibious();
     }
 
     /**
      * The node reached by stepping toward {@code (x, y, z)}, or {@code null}
      * if the move is not available at all.
      *
-     * @param jumpSize    remaining upward steps this move may still spend
+     * @param jumpSize    remaining upward steps this move may still spend, or
+     *                    {@link #LAZY_JUMP} to resolve lazily from the evaluator
      * @param sourceFloor collision-floor height of the cell being left
      */
     SearchNode resolve(int x, int y, int z, int jumpSize, double sourceFloor,
                        GroundNodeEvaluator.Direction direction,
                        TerrainType sourceType) {
-        if (evaluator.floorLevel(x, y, z) - sourceFloor > jumpHeight()) {
+        SearchNode cell = evaluator.node(x, y, z);
+        Block bodyBlock = null;
+        Block supportBelow = null;
+        double cellFloor;
+        if (Double.isNaN(cell.floor) && singleColumn) {
+            if (floats) {
+                bodyBlock = evaluator.blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
+                if (BlockTraversalData.hasWaterFluid(bodyBlock)) {
+                    cellFloor = y + 0.5;
+                } else {
+                    supportBelow = evaluator.blocks.getBlock(x, y - 1, z, Block.Getter.Condition.TYPE);
+                    cellFloor = y - 1 + Math.max(0, supportBelow.collisionShape().relativeEnd().y());
+                }
+            } else {
+                supportBelow = evaluator.blocks.getBlock(x, y - 1, z, Block.Getter.Condition.TYPE);
+                cellFloor = y - 1 + Math.max(0, supportBelow.collisionShape().relativeEnd().y());
+            }
+            cell.floor = cellFloor;
+        } else {
+            cellFloor = evaluator.floorLevel(cell);
+        }
+        if (cellFloor - sourceFloor > jumpHeight) {
             return null;
         }
-        TerrainType targetType = evaluator.type(x, y, z);
-        SearchNode direct = directEntry(x, y, z, targetType, sourceType);
+        if (cell.settled && cell.malus >= 0 && !cell.hardBlocked
+                && cell.classifiedType != null
+                && cell.type == cell.classifiedType
+                && standableSurface(cell.classifiedType)
+                && !ClearanceProbe.partialBarrier(sourceType)) {
+            return cell;
+        }
+        TerrainType targetType = (bodyBlock != null || supportBelow != null)
+                ? evaluator.typeWithBlocks(cell, bodyBlock, supportBelow)
+                : evaluator.type(cell);
+        SearchNode direct = directEntry(cell, targetType, sourceType);
 
         if (standableSurface(targetType)) return direct;
-        if (worthStepUp(targetType, direct, jumpSize)) {
-            return stepUp(x, y, z, jumpSize, sourceFloor, direction, sourceType);
+        int steps = remainingStepUpBudget(targetType, direct, jumpSize);
+        if (steps > 0) {
+            return stepUp(x, y, z, steps, sourceFloor, direction, sourceType);
         }
         return settle(x, y, z, targetType, direct);
     }
 
     /** The cell as-is, if the profile may occupy it and can get there. */
-    private SearchNode directEntry(int x, int y, int z, TerrainType targetType,
+    private SearchNode directEntry(SearchNode cell, TerrainType targetType,
                                    TerrainType sourceType) {
         if (evaluator.profile.malus(targetType) < 0) return null;
-        SearchNode candidate = evaluator.accepted(x, y, z);
+        SearchNode candidate = evaluator.accepted(cell);
         // Leaving a partial barrier is the one case a per-cell type cannot
         // answer, because the barrier is inside the cell being left.
         if (ClearanceProbe.partialBarrier(sourceType) && candidate.malus >= 0
@@ -81,7 +123,7 @@ final class GroundEdges {
         return candidate;
     }
 
-    private boolean standableSurface(TerrainType type) {
+    boolean standableSurface(TerrainType type) {
         return type == TerrainType.WALKABLE
                 || (evaluator.isAmphibious() && type == TerrainType.WATER);
     }
@@ -92,16 +134,18 @@ final class GroundEdges {
      * mount — a fence is climbable only by profiles that say so, and the rest
      * are surfaces that give way underfoot rather than support a step.
      */
-    private boolean worthStepUp(
+    private int remainingStepUpBudget(
             TerrainType type, SearchNode direct, int remainingSteps) {
-        if (remainingSteps <= 0 || direct != null && direct.malus >= 0) {
-            return false;
+        if (remainingSteps == 0 || direct != null && direct.malus >= 0) {
+            return 0;
         }
-        return (type != TerrainType.FENCE
-                    || evaluator.profile.canWalkOverFences())
-                && type != TerrainType.UNPASSABLE_RAIL
-                && type != TerrainType.TRAPDOOR
-                && type != TerrainType.POWDER_SNOW;
+        if ((type == TerrainType.FENCE && !evaluator.profile.canWalkOverFences())
+                || type == TerrainType.UNPASSABLE_RAIL
+                || type == TerrainType.TRAPDOOR
+                || type == TerrainType.POWDER_SNOW) {
+            return 0;
+        }
+        return remainingSteps < 0 ? evaluator.currentStepHeight() : remainingSteps;
     }
 
     /** Where the entity ends up when it neither enters nor steps up. */
@@ -118,27 +162,16 @@ final class GroundEdges {
         return direct;
     }
 
-    private double jumpHeight() {
-        return Math.max(DEFAULT_JUMP_HEIGHT, capabilities.maxStepHeight());
-    }
-
-    /**
-     * Recurses one cell higher with one less step to spend, then verifies the
-     * entity would fit in the corridor it has to travel through to get there.
-     * The corridor check is skipped for entities at least a block wide, which
-     * cannot thread a gap narrower than themselves anyway.
-     */
     private SearchNode stepUp(int x, int y, int z, int jumpSize,
                               double sourceFloor,
                               GroundNodeEvaluator.Direction direction,
                               TerrainType sourceType) {
         SearchNode above = resolve(x, y + 1, z, jumpSize - 1,
                 sourceFloor, direction, sourceType);
-        if (above != null && evaluator.footprintFloorLevel(
-                above.x, above.y, above.z) - sourceFloor > jumpHeight()) {
+        if (above != null && evaluator.floorLevel(above) - sourceFloor > jumpHeight) {
             return null;
         }
-        if (above == null || box.width() >= 1
+        if (above == null || Math.max(box.width(), box.depth()) >= 1
                 || (above.type != TerrainType.OPEN
                 && above.type != TerrainType.WALKABLE)) return above;
 
@@ -147,13 +180,13 @@ final class GroundEdges {
         double floor = evaluator.floorLevel(
                 (int) Math.floor(centerX), y + 1, (int) Math.floor(centerZ));
         double ceiling = box.height()
-                + evaluator.floorLevel(above.x, above.y, above.z);
+                + evaluator.floorLevel(above);
         double from = floor + SURFACE_EPSILON;
         double to = ceiling - 2 * SURFACE_EPSILON;
         if (to <= from) return above;
 
         return clearance.occupied(new Vec(centerX, from, centerZ),
-                new BoundingBox(box.width(), to - from, box.width()))
+                new BoundingBox(box.width(), to - from, box.depth()))
                 ? null : above;
     }
 
@@ -162,8 +195,9 @@ final class GroundEdges {
             int x, int y, int z, SearchNode initialWater) {
         SearchNode best = initialWater;
         for (int currentY = y - 1; currentY > evaluator.minY; currentY--) {
-            if (evaluator.type(x, currentY, z) != TerrainType.WATER) return best;
-            best = evaluator.accepted(x, currentY, z);
+            SearchNode cell = evaluator.node(x, currentY, z);
+            if (evaluator.type(cell) != TerrainType.WATER) return best;
+            best = evaluator.accepted(cell);
         }
         return best;
     }
@@ -179,10 +213,11 @@ final class GroundEdges {
             if (y - currentY > (int) capabilities.maxFallDistance()) {
                 return blocked(x, currentY, z);
             }
-            TerrainType type = evaluator.type(x, currentY, z);
+            SearchNode cell = evaluator.node(x, currentY, z);
+            TerrainType type = evaluator.type(cell);
             if (type == TerrainType.OPEN) continue;
             return evaluator.profile.malus(type) >= 0
-                    ? evaluator.accepted(x, currentY, z)
+                    ? evaluator.accepted(cell)
                     : blocked(x, currentY, z);
         }
         return blocked(x, y, z);

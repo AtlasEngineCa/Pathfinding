@@ -126,6 +126,44 @@ class JumpArcEnvelopeTest {
         }
     }
 
+    @Test
+    void openAirFastPathRejectsProtrudingFencesAndLowCeilings() {
+        var box = new net.minestom.server.collision.BoundingBox(0.6, 1.8, 0.6);
+        var from = new net.minestom.server.coordinate.Vec(0.5, 1.0, 0.5);
+        var to = new net.minestom.server.coordinate.Vec(2.5, 1.0, 0.5);
+
+        net.minestom.server.instance.block.Block.Getter clear = (x, y, z, c) ->
+                y == 0 && z == 0 && (x == 0 || x == 2)
+                        ? net.minestom.server.instance.block.Block.STONE
+                        : net.minestom.server.instance.block.Block.AIR;
+        assertTrue(JumpArc.clear(clear, box, from, to, 1.0, null));
+
+        // Fence standing in the gap at y=1 protrudes to y=2.5, blocking a 1.0-apex jump.
+        net.minestom.server.instance.block.Block.Getter fenced = (x, y, z, c) -> {
+            if (x == 1 && y == 1 && z == 0) return net.minestom.server.instance.block.Block.OAK_FENCE;
+            return clear.getBlock(x, y, z, c);
+        };
+        assertFalse(JumpArc.clear(fenced, box, from, to, 1.0, null));
+
+        // Diagonal jump over a fence at y=0 (protruding to y=1.5) must not take the open-air fast path.
+        net.minestom.server.instance.block.Block.Getter diagFenced = (x, y, z, c) -> {
+            if (x == 1 && y == 0 && z == 1) return net.minestom.server.instance.block.Block.OAK_FENCE;
+            return y == 0 && ((x == 0 && z == 0) || (x == 2 && z == 2))
+                    ? net.minestom.server.instance.block.Block.STONE
+                    : net.minestom.server.instance.block.Block.AIR;
+        };
+        assertFalse(JumpArc.clear(diagFenced, box,
+                new net.minestom.server.coordinate.Vec(0.5, 1.0, 0.5),
+                new net.minestom.server.coordinate.Vec(2.5, 1.0, 2.5), 0.25, null));
+
+        // Low ceiling at y=3 blocks the grown arc envelope.
+        net.minestom.server.instance.block.Block.Getter ceiling = (x, y, z, c) -> {
+            if (x == 1 && y == 3 && z == 0) return net.minestom.server.instance.block.Block.STONE;
+            return clear.getBlock(x, y, z, c);
+        };
+        assertFalse(JumpArc.clear(ceiling, box, from, to, 1.0, null));
+    }
+
     /** Ticked heights of the arc the executor actually launches. */
     private static double[] flight(
             double rise, double apex, double gravity, double drag) {

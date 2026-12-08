@@ -2,6 +2,7 @@ package ca.atlasengine.pathfinding.metrics;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntToLongFunction;
 
 /**
  * Immutable bucketed view of one latency series, in microseconds.
@@ -61,6 +62,11 @@ public record LatencyDistribution(
      * largest observed sample. Never reports below the true quantile.
      */
     public long percentileMicros(double quantile) {
+        return percentileMicros(quantile, count, maximumMicros, bucketCounts::get);
+    }
+
+    static long percentileMicros(double quantile, long count, long maximumMicros,
+                                 IntToLongFunction bucketCount) {
         if (!(quantile >= 0) || quantile > 1) {
             throw new IllegalArgumentException("quantile");
         }
@@ -68,7 +74,7 @@ public record LatencyDistribution(
         long rank = Math.max(1, (long) Math.ceil(quantile * count));
         long seen = 0;
         for (int index = 0; index < BUCKETS; index++) {
-            seen += bucketCounts.get(index);
+            seen += bucketCount.applyAsLong(index);
             if (seen >= rank) {
                 return Math.min(bucketUpperBoundMicros(index), maximumMicros);
             }

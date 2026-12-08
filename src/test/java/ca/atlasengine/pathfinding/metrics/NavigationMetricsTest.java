@@ -111,6 +111,10 @@ class NavigationMetricsTest {
                 latency::toString);
         assertEquals(3000, latency.p99Micros());
         assertEquals(3000, latency.percentileMicros(1.0));
+        for (double quantile : new double[]{0, 0.50, 0.90, 0.99, 1}) {
+            assertEquals(latency.percentileMicros(quantile), metrics.searchLatencyPercentileMicros(quantile));
+        }
+        assertThrows(IllegalArgumentException.class, () -> metrics.searchLatencyPercentileMicros(Double.NaN));
     }
 
     @Test

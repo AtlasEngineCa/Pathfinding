@@ -48,10 +48,18 @@ public final class SharedNavigationRoute<K> {
     public NavigationPlan plan() {
         NavigationPlan existing = combined;
         if (existing != null) return existing;
+        synchronized (this) {
+            if (combined == null) combined = materialize();
+            return combined;
+        }
+    }
+
+    private NavigationPlan materialize() {
         if (segments.isEmpty()) {
             throw new IllegalStateException("target node has no movement plan");
         }
         NavigationPlan first = segments.getFirst();
+        if (segments.size() == 1 && first.usable()) return first;
         NavigationPlan last = segments.getLast();
         List<PathNode> nodes = new ArrayList<>();
         List<PathNodeCost> costs = new ArrayList<>();
@@ -65,8 +73,7 @@ public final class SharedNavigationRoute<K> {
             if (!segment.boundingBox().equals(first.boundingBox())
                     || !segment.profile().equals(first.profile())
                     || !segment.usable()
-                    || (!terminal && segment.status() != PathStatus.FOUND)
-                    || segment.nodes().isEmpty()) {
+                    || (!terminal && segment.status() != PathStatus.FOUND)) {
                 throw new IllegalStateException("incompatible route segments");
             }
             if (!nodes.isEmpty()
@@ -85,11 +92,9 @@ public final class SharedNavigationRoute<K> {
             visited += segment.visitedNodes();
             examined += segment.examinedNeighbors();
         }
-        NavigationPlan materialized = new NavigationPlan(
+        return new NavigationPlan(
                 first.start(), last.target(), first.boundingBox(),
                 first.profile(), last.status(), nodes, visited, examined,
-                priced ? costs : List.of());
-        combined = materialized;
-        return materialized;
+                priced ? costs : List.of(), last.stop());
     }
 }

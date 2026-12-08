@@ -22,6 +22,9 @@ final class PlatformJumpSupport {
     private final GroundNodeEvaluator evaluator;
     private final PlatformJumpCapabilities capabilities;
     private final BooleanSupplier sampleBudget;
+    private int cachedArcHorizontal = -1;
+    private int cachedArcDy;
+    private float cachedArcLength;
 
     PlatformJumpSupport(GroundNodeEvaluator evaluator,
                         PlatformJumpCapabilities capabilities) {
@@ -44,15 +47,14 @@ final class PlatformJumpSupport {
                 capabilities.maxHorizontalDistance());
         int maximumRise = (int) Math.floor(capabilities.maxRise());
         int maximumDrop = (int) Math.floor(capabilities.maxDrop());
+        int top = (int) Math.min((long) current.y + maximumRise, evaluator.maxY + 1L);
+        int bottom = (int) Math.max((long) current.y - maximumDrop, evaluator.minY);
+        Point fromWaypoint = null;
         for (GroundNodeEvaluator.Direction direction
                 : GroundNodeEvaluator.CARDINAL) {
             // Jump edges are for cells the mob cannot stand in. If the
             // immediate cell has an ordinary ground/step edge, stairs,
             // slabs, carpets, and flat terrain remain normal movement.
-            if (!unwalkable(current.x + direction.x(), current.y,
-                    current.z + direction.z())) {
-                continue;
-            }
             for (int distance = 2;
                  distance <= maximumDistance; distance++) {
                 if (evaluator.interrupted()) return;
@@ -66,17 +68,16 @@ final class PlatformJumpSupport {
                 int x = current.x + direction.x() * distance;
                 int z = current.z + direction.z() * distance;
                 SearchNode landing = null;
-                for (int y = current.y + maximumRise;
-                     y >= current.y - maximumDrop; y--) {
+                for (int y = top; y >= bottom; y--) {
                     evaluator.countExamined();
                     if (evaluator.interrupted()) return;
-                    TerrainType landingType = evaluator.type(x, y, z);
-                    if (!landingType(landingType)) continue;
-                    SearchNode candidate = evaluator.accepted(x, y, z);
-                    if (candidate.malus < 0 || candidate.hardBlocked
-                            || !landingClear(current, candidate)) {
-                        continue;
-                    }
+                    if (!fullSupport(x, y, z, true)) continue;
+                    SearchNode candidate = evaluator.node(x, y, z);
+                    if (!landingType(evaluator.type(candidate))) continue;
+                    evaluator.accepted(candidate);
+                    if (candidate.malus < 0 || candidate.hardBlocked) continue;
+                    if (fromWaypoint == null) fromWaypoint = waypoint(current);
+                    if (!arcClear(fromWaypoint, waypoint(candidate))) continue;
                     landing = candidate;
                     break;
                 }
@@ -165,26 +166,14 @@ final class PlatformJumpSupport {
         };
     }
 
-    /**
-     * Judges one landing against the world the follower will sweep. The
-     * follower opens the cells the landing waypoint's box reaches as the
-     * first act of executing the jump, so those are read here in the states
-     * it opens them into. No other cell is: nothing opens a block the arc
-     * merely passes over, and reading one as open would emit an edge every
-     * launch refuses.
-     */
-    private boolean landingClear(SearchNode start, SearchNode landing) {
-        Point waypoint = waypoint(landing);
-        return fullSupport(landing.x, landing.y, landing.z, true)
-                && arcClear(start, landing, waypoint);
-    }
-
-    private boolean arcClear(SearchNode start, SearchNode landing, Point to) {
+    private boolean arcClear(Point from, Point to) {
         // The follower sweeps this arc from the entity's live position before
         // it will launch, and a refusal there is unrecoverable. Deciding the
         // edge with the same swept routine is what keeps the two in step.
-        return JumpArc.clear(openedLanding(to), evaluator.box, waypoint(start),
-                to, capabilities.apexClearance(), sampleBudget);
+        double rise = to.y() - from.y(), clearance = capabilities.apexClearance();
+        double headroom = evaluator.maxY + 1.0 - from.y() - evaluator.box.maxY();
+        if (JumpArc.peak(rise, clearance) + JumpArc.headroom(rise, clearance) > headroom) return false;
+        return JumpArc.clear(openedLanding(to), evaluator.box, from, to, clearance, sampleBudget);
     }
 
     private Point waypoint(SearchNode node) {
@@ -203,6 +192,21 @@ final class PlatformJumpSupport {
     private Block.Getter openedLanding(Point waypoint) {
         return evaluator.profile.openedFootprintView(
                 evaluator.blocks, waypoint, evaluator.box);
+    }
+
+    float arcLength(int dx, int dy, int dz) {
+        if (dx == 0 || dz == 0) {
+            int horizontal = Math.abs(dx) + Math.abs(dz);
+            if (horizontal == cachedArcHorizontal && dy == cachedArcDy) {
+                return cachedArcLength;
+            }
+            float length = arcLength(horizontal, dy, 0, capabilities.apexClearance());
+            cachedArcHorizontal = horizontal;
+            cachedArcDy = dy;
+            cachedArcLength = length;
+            return length;
+        }
+        return arcLength(dx, dy, dz, capabilities.apexClearance());
     }
 
     static float arcLength(

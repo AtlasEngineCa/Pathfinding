@@ -45,8 +45,7 @@ public final class BlockManipulator {
             previous = current;
             current = reached;
         }
-        open(world, profile, waypoint, box,
-                manipulation.closesBehind() ? opened : null);
+        open(world, manipulation, reached, manipulation.closesBehind() ? opened : null);
     }
 
     /**
@@ -59,17 +58,13 @@ public final class BlockManipulator {
     public static <W extends Block.Getter & Block.Setter> void openLanding(
             W world, MobTraversalProfile profile,
             Point waypoint, BoundingBox box) {
-        open(world, profile, waypoint, box, null);
+        if (world != null && profile.canPassDoors() && profile.blockManipulation().enabled()) {
+            open(world, profile.blockManipulation(), ReachedCells.at(waypoint, box), null);
+        }
     }
 
     private static <W extends Block.Getter & Block.Setter> void open(
-            W world, MobTraversalProfile profile,
-            Point waypoint, BoundingBox box, Set<Vec> remembered) {
-        BlockManipulationCapabilities manipulation =
-                profile.blockManipulation();
-        if (world == null || !manipulation.enabled()
-                || !profile.canPassDoors()) return;
-        ReachedCells cells = ReachedCells.at(waypoint, box);
+            W world, BlockManipulationCapabilities manipulation, ReachedCells cells, Set<Vec> remembered) {
         for (int x = cells.minX(); x <= cells.maxX(); x++) {
             for (int z = cells.minZ(); z <= cells.maxZ(); z++) {
                 for (int y = cells.minY(); y <= cells.maxY(); y++) {

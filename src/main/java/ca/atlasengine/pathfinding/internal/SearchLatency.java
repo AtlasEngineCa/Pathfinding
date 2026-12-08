@@ -26,7 +26,7 @@ public final class SearchLatency {
     public static boolean abandoned(long waitedTicks, int minimumStallTicks,
                                     NavigationMetrics metrics) {
         if (waitedTicks < minimumStallTicks) return false;
-        long tail = ticks(metrics.snapshot().latency().p99Micros());
+        long tail = ticks(metrics.searchLatencyPercentileMicros(0.99));
         return waitedTicks >= Math.max(minimumStallTicks,
                 tail * STALL_TAIL_MULTIPLIER);
     }

@@ -1,13 +1,13 @@
 package ca.atlasengine.pathfinding.internal.search;
 
-import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.search.EntityTraversalState;
+import ca.atlasengine.pathfinding.internal.Footprint;
+import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockTagIndex;
 import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
+import ca.atlasengine.pathfinding.terrain.TerrainClassification;
+import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
-import net.minestom.server.collision.BoundingBox;
-import net.minestom.server.coordinate.Point;
 import net.minestom.server.instance.block.Block;
 
 import java.util.List;
@@ -17,20 +17,23 @@ import java.util.List;
  * swimming land mob needs.
  */
 final class AmphibiousNodeEvaluator extends GroundNodeEvaluator {
+    private static final Direction ZERO = new Direction(0, 0);
     private final boolean prefersJumpToPreferredBlocks;
     private final boolean prefersShallowWater;
     private final int seaLevel;
+    private final int height;
 
-    AmphibiousNodeEvaluator(Block.Getter blocks, Point startPosition,
-                            BoundingBox box, MobTraversalProfile profile,
-                            List<NavigationInfluence> influences,
-                            EntityTraversalState entityState,
-                            GroundSearchSpec spec, SearchControl control) {
-        super(blocks, startPosition, box, profile, influences, entityState,
-                spec, control);
-        this.prefersJumpToPreferredBlocks = spec.prefersJumpToPreferredBlocks();
-        this.prefersShallowWater = spec.prefersShallowWater();
-        this.seaLevel = spec.seaLevel();
+    AmphibiousNodeEvaluator(NavigationRequest request, MobTraversalProfile profile, SearchControl control) {
+        super(request, MobTraversalProfile.builder(profile.name() + "_amphibious_search")
+                .from(profile)
+                .malus(TerrainType.WATER, 0)
+                .malus(TerrainType.WALKABLE, 6)
+                .malus(TerrainType.WATER_BORDER, 4)
+                .build(), control);
+        this.prefersJumpToPreferredBlocks = profile.prefersJumpToPreferredBlocks();
+        this.prefersShallowWater = request.profile().prefersShallowWater();
+        this.seaLevel = request.seaLevel();
+        this.height = Footprint.height(box);
     }
 
     @Override
@@ -45,24 +48,49 @@ final class AmphibiousNodeEvaluator extends GroundNodeEvaluator {
         int y = (int) Math.floor(startPosition.y() + box.minY()
                 + (prefersJumpToPreferredBlocks ? 0 : 0.5));
         int z = (int) Math.floor(startPosition.z() + box.minZ());
-        return accepted(x, y, z);
+        return accepted(node(x, y, z));
     }
 
     @Override
     void addVerticalNeighbors(SearchNode current, List<SearchNode> result,
-                              int jumpSize, double floor) {
-        SearchNode up = findAccepted(current.x, current.y + 1, current.z,
-                Math.max(0, jumpSize - 1), floor,
-                new Direction(0, 0), current.type);
-        SearchNode down = findAccepted(current.x, current.y - 1, current.z,
-                jumpSize, floor, new Direction(0, 0), current.type);
-        if (validVertical(up, current)) result.add(up);
-        if (current.type != TerrainType.TRAPDOOR
-                && validVertical(down, current)) result.add(down);
+                              double floor) {
+        boolean singleColumn = width == 1 && depth == 1;
+        TerrainClassification classification = profile.classification();
+        boolean checkUp = true;
+        if (singleColumn && current.type != TerrainType.OPEN) {
+            Block above = blocks.getBlock(current.x, current.y + 1, current.z, Block.Getter.Condition.TYPE);
+            if (classification == TerrainClassification.NONE && above.air()) {
+                checkUp = false;
+            } else {
+                TerrainType rawAbove = TerrainClassifier.raw(above, classification);
+                if (height == 1 ? rawAbove != TerrainType.WATER : rawAbove == TerrainType.BLOCKED) {
+                    checkUp = false;
+                }
+            }
+        }
+        if (checkUp) {
+            SearchNode up = findAccepted(current.x, current.y + 1, current.z,
+                    0, floor, ZERO, current.type);
+            if (validVertical(up, current)) result.add(up);
+        }
+        if (current.type != TerrainType.TRAPDOOR) {
+            boolean checkDown = true;
+            if (singleColumn) {
+                Block below = blocks.getBlock(current.x, current.y - 1, current.z, Block.Getter.Condition.TYPE);
+                if (TerrainClassifier.raw(below, classification) == TerrainType.BLOCKED) {
+                    checkDown = false;
+                }
+            }
+            if (checkDown) {
+                SearchNode down = findAccepted(current.x, current.y - 1, current.z,
+                        0, floor, ZERO, current.type);
+                if (validVertical(down, current)) result.add(down);
+            }
+        }
         if (prefersShallowWater) {
             for (SearchNode neighbor : result) {
                 if (neighbor.type == TerrainType.WATER
-                        && neighbor.y < seaLevel - 10) {
+                        && neighbor.y < (long) seaLevel - 10) {
                     neighbor.malus++;
                 }
             }
@@ -75,12 +103,27 @@ final class AmphibiousNodeEvaluator extends GroundNodeEvaluator {
     }
 
     @Override
+    TerrainType classifyAmphibiousNode(SearchNode node, Block bodyBlock, Block supportBelow) {
+        if (prefersJumpToPreferredBlocks) {
+            Block below = supportBelow != null
+                    ? supportBelow
+                    : blocks.getBlock(node.x, node.y - 1, node.z, Block.Getter.Condition.TYPE);
+            if (!below.air() && BlockTagIndex.contains("frog_prefer_jump_to", below)) {
+                return TerrainType.OPEN;
+            }
+            supportBelow = below;
+        }
+        return GroundTerrain.classifyNode(
+                blocks, node, box, profile, true, control, hazards, bodyBlock, supportBelow);
+    }
+
+    @Override
     TerrainType classify(int x, int y, int z) {
-        if (prefersJumpToPreferredBlocks && BlockTagIndex.contains(
-                "frog_prefer_jump_to",
-                blocks.getBlock(x, y - 1, z,
-                        Block.Getter.Condition.TYPE))) {
-            return TerrainType.OPEN;
+        if (prefersJumpToPreferredBlocks) {
+            Block below = blocks.getBlock(x, y - 1, z, Block.Getter.Condition.TYPE);
+            if (!below.air() && BlockTagIndex.contains("frog_prefer_jump_to", below)) {
+                return TerrainType.OPEN;
+            }
         }
         return classifyAmphibious(x, y, z);
     }

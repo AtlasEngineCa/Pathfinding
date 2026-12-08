@@ -1,9 +1,9 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.result.PathResult;
+
 /**
- * The settings a {@link NavigationSystem} was built with, read back as one
- * value.
+ * The effective scheduling settings of a {@link NavigationSystem}.
  *
  * @param parallelism worker threads owned by the search service
  * @param queueCapacity bound on queued searches; submissions beyond it are

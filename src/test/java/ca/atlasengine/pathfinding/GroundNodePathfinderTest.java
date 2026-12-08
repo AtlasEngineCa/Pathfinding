@@ -542,6 +542,22 @@ class GroundNodePathfinderTest {
     }
 
     @Test
+    void forbiddenLowerSideCellBlocksTheDirectDiagonal() {
+        TestWorld world = new TestWorld().floor(-2, 3, -2, 3, 0, Block.STONE);
+        world.set(1, 0, 0, Block.AIR);
+        world.set(1, -1, 0, Block.STONE);
+        var request = NavigationRequest.builder(world, new Pos(0.5, 1, 0.5),
+                        new Pos(1.5, 1, 1.5), STANDARD,
+                        BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE))
+                .influences(List.of((blocks, point, box) -> point.blockX() == 1 && point.blockZ() == 0
+                        ? InfluenceResult.forbidden("closed side") : InfluenceResult.NONE))
+                .build();
+        var result = new EntityPathfinder().findPath(request, SearchControl.NONE);
+        assertTrue(result.found());
+        assertEquals(3, result.nodes().size());
+    }
+
+    @Test
     void reachedSearchReturnsClosestDiscoveredTargetNode() {
         TestWorld world = new TestWorld().floor(
                 -3, 5, -3, 5, 0, Block.STONE);
@@ -631,6 +647,35 @@ class GroundNodePathfinderTest {
         assertTrue(result.nodes().stream().allMatch(node -> node.z() == 0.5),
                 () -> "depth anchor was incorrectly shifted by width: "
                         + result.nodes());
+    }
+
+    @Test
+    void asymmetricBodyStepUpRespectsDepthNotWidth() {
+        // A 0.4-wide, 0.9-deep body stepping up along X under an overhang at z=0
+        // (an upper slab at (0, 3, 0) leaves clearance for 0.4-deep, wait: test
+        // a partial obstacle along the Z edge of the takeoff cell at (0, 2, 0)).
+        TestWorld world = new TestWorld().floor(-2, 4, -2, 2, 0, Block.STONE);
+        world.set(1, 1, 0, Block.STONE);
+        for (int x = -2; x <= 4; x++) {
+            world.column(x, -1, 1, 4, Block.STONE);
+            world.column(x, 1, 1, 4, Block.STONE);
+        }
+        // An open trapdoor on the north face of (0, 2, 0) spans Z in [0.0, 0.1875].
+        // Centered at z=0.5: a 0.4-deep box covers [0.3, 0.7] (clears it), while a
+        // 0.8-deep box covers [0.1, 0.9] (strikes it during step-up).
+        world.set(0, 2, 0, Block.IRON_TRAPDOOR.withProperty("facing", "south")
+                .withProperty("half", "bottom").withProperty("open", "true"));
+
+        BoundingBox shallow = new BoundingBox(0.4, 1.5, 0.4);
+        BoundingBox deep = new BoundingBox(0.4, 1.5, 0.8);
+        PathResult shallowPath = find(world, new Pos(0.5, 1, 0.5),
+                new Pos(1.5, 2, 0.5), shallow, 12);
+        PathResult deepPath = find(world, new Pos(0.5, 1, 0.5),
+                new Pos(1.5, 2, 0.5), deep, 12);
+
+        assertTrue(shallowPath.found(), shallowPath::toString);
+        assertFalse(deepPath.found(),
+                "step-up corridor must probe box.depth() rather than box.width()");
     }
 
     @Test

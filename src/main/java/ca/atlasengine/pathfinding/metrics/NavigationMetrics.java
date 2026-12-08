@@ -186,6 +186,12 @@ public final class NavigationMetrics {
         }
     }
 
+    /** Reads one search latency percentile without sampling queue gauges or copying histograms. */
+    public long searchLatencyPercentileMicros(double quantile) {
+        return LatencyDistribution.percentileMicros(quantile, completed.sum(), latency.maximumMicros.get(),
+                index -> latency.buckets[index].sum());
+    }
+
     /**
      * Reads every counter once, terminal counters before {@code submitted} and
      * latency before its counter.

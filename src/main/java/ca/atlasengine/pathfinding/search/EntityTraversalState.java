@@ -15,6 +15,11 @@ import static ca.atlasengine.pathfinding.internal.Points.finite;
  *
  * <p>These values must be snapshotted on the entity tick thread before an
  * asynchronous search. Worker threads never inspect or mutate the entity.</p>
+ *
+ * <p>Build heights are inclusive block coordinates. Flying and swimming
+ * routes keep the complete body within these limits. A body may touch the
+ * upper surface of the highest block. A starting body outside the limits
+ * yields {@link ca.atlasengine.pathfinding.result.PathStatus#INVALID_REQUEST}.</p>
  */
 public record EntityTraversalState(
         boolean onGround,

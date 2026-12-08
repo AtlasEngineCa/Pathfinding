@@ -31,8 +31,15 @@ class SearchCancellationTest {
 
     @Test
     void cancellingMidSearchReturnsTheBestPartialRoute() {
+        TestWorld referenceWorld = flat();
+        PathResult reference = GroundSearches.find(referenceWorld,
+                new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5), BOX, MobTraversalProfile.DEFAULT,
+                100, 1, GroundCapabilities.STANDARD, SearchControl.NONE);
+        assertTrue(reference.found());
+        long cancelAt = Math.max(1, referenceWorld.reads() / 2);
+
         TestWorld world = flat();
-        PathResult result = GroundSearches.find(cancellingAfter(world, 2000),
+        PathResult result = GroundSearches.find(cancellingAfter(world, cancelAt),
                 new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5), BOX, MobTraversalProfile.DEFAULT,
                 100, 1, GroundCapabilities.STANDARD, control());
 
@@ -48,9 +55,19 @@ class SearchCancellationTest {
 
     @Test
     void cancelledEntityRequestKeepsTheSamePartialRoute() {
+        TestWorld referenceWorld = flat();
+        NavigationRequest referenceRequest = NavigationRequest.builder(referenceWorld,
+                        new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5),
+                        BOX, BuiltinNavigationProfiles.forEntityType(
+                                EntityType.ZOMBIE))
+                .maxPathLength(100)
+                .build();
+        assertTrue(new EntityPathfinder().findPath(referenceRequest, SearchControl.NONE).found());
+        long cancelAt = Math.max(1, referenceWorld.reads() / 2);
+
         TestWorld world = flat();
         PathResult result = new EntityPathfinder().findPath(
-                NavigationRequest.builder(cancellingAfter(world, 2000),
+                NavigationRequest.builder(cancellingAfter(world, cancelAt),
                                 new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5),
                                 BOX, BuiltinNavigationProfiles.forEntityType(
                                         EntityType.ZOMBIE))
@@ -91,6 +108,26 @@ class SearchCancellationTest {
         assertEquals(PathStatus.CANCELLED, result.status());
         assertTrue(world.reads() < 3_000,
                 "volume scan ignored cancellation: " + world.reads());
+    }
+
+    @Test
+    void cancellationWinsEvenWithNoExpansionBudget() {
+        source.cancel();
+        var request = NavigationRequest.builder(flat(), new Pos(0, 1, 0), new Pos(6, 1, 0),
+                        BOX, BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE))
+                .maxVisitedMultiplier(0.0001).build();
+        var result = new EntityPathfinder().findPath(request, control());
+        assertEquals(PathStatus.CANCELLED, result.status());
+        assertEquals(0, result.visitedNodes());
+        assertEquals(1, result.nodes().size());
+    }
+
+    @Test
+    void veryLongTimeoutSaturatesWithoutFailingSubmission() {
+        var control = SearchControl.withTimeout(source.token(), java.time.Duration.ofDays(1_000_000));
+        assertFalse(control.timedOut());
+        source.cancel();
+        assertTrue(control.interrupted());
     }
 
     private static void assertConnected(PathResult result) {

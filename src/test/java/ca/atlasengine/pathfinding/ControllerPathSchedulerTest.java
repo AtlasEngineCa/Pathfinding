@@ -91,6 +91,28 @@ class ControllerPathSchedulerTest {
     }
 
     @Test
+    void supersessionCallbackCanSubmitTheNewestIntent() {
+        CountDownLatch release = new CountDownLatch(1);
+        NavigationRequest request = request(blockingWorld(release));
+        try (var service = new AsyncEntityPathfindingService(1, 4);
+             var scheduler = new ControllerPathScheduler(service,
+                     new ControllerSchedulingOptions(8, 3, 60, 20))) {
+            CompletableFuture<PathResult> first = scheduler.submitLatest("actor", request, 10);
+            CompletableFuture<PathResult> newest = first.handle((result, failure) ->
+                    scheduler.submitLatest("actor", request, 10)).thenCompose(future -> future);
+            try {
+                assertTrue(scheduler.submitLatest("actor", request, 10).isCancelled());
+            } finally {
+                release.countDown();
+            }
+            PathResult result = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                    () -> newest.join());
+            assertTrue(result.found());
+            assertEquals(0, scheduler.runningCount());
+        }
+    }
+
+    @Test
     void completionCallbacksCannotInvertAnExternalCoordinatorLock() {
         Object coordinatorLock = new Object();
         CountDownLatch release = new CountDownLatch(1);

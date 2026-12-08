@@ -23,15 +23,16 @@ import static org.junit.jupiter.api.Assertions.*;
  * fixture sits in a sealed one-lane corridor, so a run that reports progress
  * past it stood on or in that cell and a refusal cannot be a detour.
  *
- * <p>The default grid runs the baseline 0.6 width on all four approaches.
- * {@code -Dpathfinding.stepGridScenarios=all} adds the two-cell 1.4 width.</p>
+ * <p>The default grid covers small, exactly one-block-wide, and wide bodies
+ * on all four approaches. {@code -Dpathfinding.stepGridScenarios=all}
+ * adds widths of 0.99 and 1.8 blocks.</p>
  */
 @EnvTest
 class ShapedStepFollowTest {
     private static final String GRID_PROPERTY = "pathfinding.stepGridScenarios";
     private static final int SURFACE = 40;
-    private static final double[] DEFAULT_WIDTHS = {0.6};
-    private static final double[] ALL_WIDTHS = {0.6, 1.4};
+    private static final double[] DEFAULT_WIDTHS = {0.6, 1.0, 1.4};
+    private static final double[] ALL_WIDTHS = {0.6, 0.99, 1.0, 1.4, 1.8};
 
     /**
      * A travel direction and the perpendicular the corridor is laid out on.
@@ -113,8 +114,9 @@ class ShapedStepFollowTest {
         for (double width : widths()) {
             int lane = lane(width);
             for (Approach approach : Approach.values()) {
+                Instance instance = corridor(env, lane, approach);
                 for (Map.Entry<String, Block> entry : fixtures().entrySet()) {
-                    Run run = cross(env, entry.getValue(), width, approach);
+                    Run run = cross(env, instance, entry.getValue(), width, approach);
                     if (run.state() == NavigationState.COMPLETED
                             && run.progress() > 3 + lane) {
                         crossed++;
@@ -223,7 +225,10 @@ class ShapedStepFollowTest {
      */
     private static Run cross(Env env, Block fixture, double width,
                              Approach approach) {
-        int lane = lane(width);
+        return cross(env, corridor(env, lane(width), approach), fixture, width, approach);
+    }
+
+    private static Instance corridor(Env env, int lane, Approach approach) {
         Instance instance = preparedFlat(env);
         for (int along = -3; along <= 12; along++) {
             for (int across : new int[]{-1, lane}) {
@@ -241,6 +246,11 @@ class ShapedStepFollowTest {
                 }
             }
         }
+        return instance;
+    }
+
+    private static Run cross(Env env, Instance instance, Block fixture, double width, Approach approach) {
+        int lane = lane(width);
         for (int along = 3; along < 3 + lane; along++) {
             for (int across = 0; across < lane; across++) {
                 instance.setBlock(approach.x(along, across), SURFACE,
@@ -288,8 +298,11 @@ class ShapedStepFollowTest {
                     .mapToDouble(approach::travelled).max().orElse(0);
             double peak = mob.positions.stream()
                     .mapToDouble(Pos::y).max().orElse(0);
-            return new Run(controller.state(), mob.getPosition(), progress,
+            Run result = new Run(controller.state(), mob.getPosition(), progress,
                     peak, mob.upwardLaunches, controller.nodes());
+            controller.close();
+            mob.remove();
+            return result;
         }
     }
 
@@ -326,7 +339,7 @@ class ShapedStepFollowTest {
     }
 
     private static int lane(double width) {
-        return (int) Math.ceil(width);
+        return (int) Math.floor(width + 1);
     }
 
     private static Instance preparedFlat(Env env) {

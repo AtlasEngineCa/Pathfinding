@@ -6,6 +6,11 @@ import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.terrain.BuiltinMobProfiles;
 import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
+import ca.atlasengine.pathfinding.search.EntityPathfinder;
+import ca.atlasengine.pathfinding.search.NavigationRequest;
+import ca.atlasengine.pathfinding.search.SearchControl;
+import net.minestom.server.coordinate.Pos;
+import net.minestom.server.instance.block.Block;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.entity.metadata.AgeableMobMeta;
@@ -20,6 +25,34 @@ import static org.junit.jupiter.api.Assertions.*;
  * registerGoals methods, and navigation factories.
  */
 class BuiltinProfileAuditTest {
+    @Test
+    void combatChangesWhichFallsAMobWillPlan() {
+        TestWorld world = new TestWorld().set(0, 4, 0, Block.STONE)
+                .floor(1, 3, 0, 0, 0, Block.STONE);
+        var start = new Pos(0.5, 5, 0.5);
+        var goal = new Pos(2.5, 1, 0.5);
+        var creeper = new EntityCreature(EntityType.CREEPER);
+        var zombie = new EntityCreature(EntityType.ZOMBIE);
+        var finder = new EntityPathfinder();
+        var passive = BuiltinNavigationProfiles.forEntity(creeper);
+        assertEquals(3, passive.groundCapabilities().maxFallDistance());
+        assertFalse(finder.findPath(NavigationRequest.builder(world, start, goal,
+                creeper.getBoundingBox(), passive).build(), SearchControl.NONE).found());
+
+        creeper.setHealth(10);
+        creeper.setTarget(zombie);
+        var attacking = BuiltinNavigationProfiles.forEntity(creeper);
+        assertEquals(12, attacking.groundCapabilities().maxFallDistance());
+        assertTrue(finder.findPath(NavigationRequest.builder(world, start, goal,
+                creeper.getBoundingBox(), attacking).build(), SearchControl.NONE).found());
+        assertEquals(3, passive.groundCapabilities().maxFallDistance());
+        creeper.setTarget(null);
+        assertSame(passive, BuiltinNavigationProfiles.forEntity(creeper));
+        zombie.setTarget(creeper);
+        zombie.setHealth(1);
+        assertEquals(3, BuiltinNavigationProfiles.forEntity(zombie).groundCapabilities().maxFallDistance());
+    }
+
     @Test
     void constructorMalusOverridesAreExact() {
         assertOverrides(MobTraversalProfile.ANIMAL,

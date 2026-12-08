@@ -33,20 +33,21 @@ public final class PathPostProcessor {
             Instance instance, List<PathNode> path) {
         if (instance == null || path.isEmpty()) return path;
         Block.Getter blocks = LoadedBlocks.view(instance);
-        List<PathNode> adjusted = new ArrayList<>(path);
-        for (int i = 0; i < adjusted.size(); i++) {
-            PathNode node = adjusted.get(i);
+        List<PathNode> adjusted = null;
+        for (int i = 0, n = path.size(); i < n; i++) {
+            PathNode node = adjusted != null ? adjusted.get(i) : path.get(i);
             Block block = blocks.getBlock(
                     node.graphX(), node.graphY(), node.graphZ(),
                     Block.Getter.Condition.TYPE);
-            if (!BlockTagIndex.contains("cauldrons", block)) continue;
+            if (block.air() || !BlockTagIndex.contains("cauldrons", block)) continue;
 
+            if (adjusted == null) adjusted = new ArrayList<>(path);
             int raisedY = node.graphY() + 1;
             adjusted.set(i, new PathNode(
                     node.x(), node.y() + 1, node.z(),
                     PathNode.Movement.STEP_UP,
                     node.graphX(), raisedY, node.graphZ()));
-            if (i + 1 < adjusted.size()) {
+            if (i + 1 < n) {
                 PathNode next = adjusted.get(i + 1);
                 if (node.graphY() >= next.graphY()) {
                     adjusted.set(i + 1, new PathNode(
@@ -56,7 +57,7 @@ public final class PathPostProcessor {
                 }
             }
         }
-        return List.copyOf(adjusted);
+        return adjusted == null ? path : List.copyOf(adjusted);
     }
 
     /**

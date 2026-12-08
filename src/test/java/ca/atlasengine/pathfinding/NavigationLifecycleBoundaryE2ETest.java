@@ -18,6 +18,8 @@ import net.minestom.server.world.DimensionType;
 import net.minestom.testing.Env;
 import net.minestom.testing.EnvTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -150,6 +152,54 @@ class NavigationLifecycleBoundaryE2ETest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void volumeFollowerUsesTheOnlyOpeningAtTheDimensionCeiling(boolean swimming, Env env) throws InterruptedException {
+        int bottom = -16;
+        int top = 0; // exclusive
+        var dimension = env.process().dimensionType().register(
+                Key.key("atlas", "volume_" + UUID.randomUUID()),
+                DimensionType.builder().minY(bottom).height(top - bottom).logicalHeight(top - bottom).build());
+        Instance instance = env.process().instance().createInstanceContainer(dimension);
+        Block medium = swimming ? Block.WATER : Block.AIR;
+        instance.setGenerator(unit -> unit.modifier().fill(Block.STONE));
+        instance.loadChunk(0, 0).join();
+        for (int x = 1; x <= 12; x++) {
+            for (int z = 6; z <= 7; z++) {
+                for (int y = bottom; y < top; y++) {
+                    if (x != 6 || y >= top - 3) instance.setBlock(x, y, z, medium);
+                }
+            }
+        }
+        var mob = new EntityCreature(swimming ? EntityType.COD : EntityType.BEE);
+        mob.setBoundingBox(1.8, 2.8, 1.8);
+        mob.setNoGravity(true);
+        mob.setInstance(instance, new Pos(3, -5, 7)).join();
+        try (var service = new AsyncEntityPathfindingService(1, 8);
+             var controller = TestWorlds.builtinController(mob, service, SPEED)) {
+            Pos goal = new Pos(11, -5, 7);
+            controller.moveTo(goal);
+            boolean crossed = false;
+            for (int tick = 0; tick < 1000 && controller.state() != NavigationState.COMPLETED; tick++) {
+                controller.tick();
+                env.tick();
+                if (controller.state() == NavigationState.COMPUTING) Thread.sleep(1);
+                Pos feet = mob.getPosition();
+                assertTrue(feet.y() >= bottom && feet.y() + mob.getBoundingBox().height() <= top,
+                        feet::toString);
+                if (Math.abs(feet.x() - 6.5) < 0.5) {
+                    crossed = true;
+                    assertTrue(feet.y() >= -3.00001, feet::toString);
+                }
+            }
+            assertTrue(crossed, mob.getPosition()::toString);
+            assertEquals(NavigationState.COMPLETED, controller.state());
+            assertTrue(mob.getPosition().distance(goal) <= 1, mob.getPosition()::toString);
+        } finally {
+            mob.remove();
+        }
+    }
+
     @Test
     void instanceTransferDuringSearchRecoversAgainstTheNewWorld(Env env) {
         PursuitHarness.SearchGate gate = new PursuitHarness.SearchGate();
@@ -207,6 +257,34 @@ class NavigationLifecycleBoundaryE2ETest {
         } finally {
             gate.openPermanently();
             if (!mob.isRemoved()) mob.remove();
+        }
+    }
+
+    @Test
+    void pursuitDiscardsUnconsumedPlanWhenWorldRevisionChanges(Env env) {
+        PursuitHarness.SearchGate gate = new PursuitHarness.SearchGate();
+        Instance instance = PursuitHarness.loadedGatedFlatInstance(env, gate);
+        EntityCreature actor = spawn(instance, new Pos(0.5, 40, 0.5));
+        EntityCreature target = spawn(instance, new Pos(10.5, 40, 0.5));
+        try (NavigationSystem navigation = NavigationSystem.builder()
+                .parallelism(1).sharedMesh(SharedMeshOptions.ENABLED).build();
+             SharedMeshPursuit pursuit = navigation.sharedMesh().pursue(actor, target, 1, 0)) {
+            try {
+                gate.land(navigation);
+                for (int y = 40; y <= 42; y++) instance.setBlock(4, y, 0, Block.STONE);
+                pursuit.tick(2, 1);
+                assertTrue(pursuit.nodes().isEmpty(), "published a plan from revision 1");
+                gate.land(navigation);
+                pursuit.tick(2, 2);
+                assertFalse(pursuit.nodes().isEmpty(), "missing the replacement route");
+                assertTrue(pursuit.nodes().stream().noneMatch(node ->
+                        node.blockX() == 4 && node.blockZ() == 0));
+            } finally {
+                gate.openPermanently();
+            }
+        } finally {
+            actor.remove();
+            target.remove();
         }
     }
 

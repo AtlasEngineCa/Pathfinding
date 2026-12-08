@@ -19,6 +19,7 @@ import net.minestom.server.instance.block.Block;
  * the follower may cut ahead of it, and which medium it is travelling in.
  */
 public final class RouteGeometry {
+    private static final BoundingBox RAY_BOX = new BoundingBox(0, 0, 0);
     private final MovementContext context;
 
     public RouteGeometry(MovementContext context) {
@@ -52,11 +53,14 @@ public final class RouteGeometry {
         double verticalTolerance = node.movement() == PathNode.Movement.CLIMB
                 ? 0.02
                 : verticalWaypointTolerance(navigationMode());
-        boolean reached =
-                Math.abs(position.x() - reachedCenter.x()) < xTolerance
-                && Math.abs(position.z() - reachedCenter.z()) < zTolerance
-                && Math.abs(position.y() - reachedCenter.y())
-                < verticalTolerance;
+        // An exact-width body can stand on the edge of the graph-center tolerance
+        // at its own waypoint. Once centered, any remaining step is on the next edge.
+        boolean centered = Math.abs(position.x() - waypoint.x()) <= 1.0e-5
+                && Math.abs(position.z() - waypoint.z()) <= 1.0e-5;
+        boolean inReachedRadius = Math.abs(position.x() - reachedCenter.x()) < xTolerance
+                && Math.abs(position.z() - reachedCenter.z()) < zTolerance;
+        boolean reached = (centered || inReachedRadius)
+                && Math.abs(position.y() - reachedCenter.y()) < verticalTolerance;
         if (node.movement() == PathNode.Movement.JUMP) {
             reached &= entity.isOnGround()
                     || context.hasSupportBelow();
@@ -66,7 +70,7 @@ public final class RouteGeometry {
         // next ordinary walking node until the complete body can sweep there;
         // otherwise steering drops the final clearance component and pins the
         // mob parallel to the obstacle indefinitely.
-        if (reached && next != null
+        if (reached && !centered && next != null
                 && (entity.getBoundingBox().width() > 0.75
                 || entity.getBoundingBox().depth() > 0.75)
                 && node.movement() == PathNode.Movement.WALK
@@ -78,13 +82,12 @@ public final class RouteGeometry {
     }
 
     public boolean canSkipAheadOf(PathNode node, PathNode next, Point position) {
-        if (node.movement() == PathNode.Movement.JUMP
-                || node.movement() == PathNode.Movement.CLIMB
-                || !canCutCorner(node)
-                || !shouldAdvanceTowardNextNode(position, node, next)) {
-            return false;
-        }
-        return canSweepTo(position, next.asVec());
+        if (next == null || node.movement() == PathNode.Movement.JUMP
+                || node.movement() == PathNode.Movement.CLIMB) return false;
+        Point center = graphCenter(node);
+        return position.distanceSquared(center) < 4 && canCutCorner(node)
+                && shouldAdvanceTowardNextNode(position, center, node, next)
+                && canSweepTo(position, next.asVec());
     }
 
     private NavigationMode navigationMode() {
@@ -133,10 +136,7 @@ public final class RouteGeometry {
     }
 
     private boolean shouldAdvanceTowardNextNode(
-            Point position, PathNode current, PathNode next) {
-        if (next == null) return false;
-        Point currentCenter = graphCenter(current);
-        if (position.distance(currentCenter) >= 2) return false;
+            Point position, Point currentCenter, PathNode current, PathNode next) {
         if (movesThroughVolume()
                 && canMoveDirectly(position, current.asVec())
                 && canMoveDirectly(position, next.asVec())) {
@@ -150,7 +150,7 @@ public final class RouteGeometry {
         double nextSquared = toNext.lengthSquared();
         if (nextSquared >= currentSquared && currentSquared >= 0.5) return false;
         if (currentSquared < 1.0e-12 || nextSquared < 1.0e-12) return false;
-        return toCurrent.normalize().dot(toNext.normalize()) < 0;
+        return toCurrent.dot(toNext) < 0;
     }
 
     /**
@@ -176,20 +176,15 @@ public final class RouteGeometry {
         Entity entity = context.entity();
         Instance instance = entity.getInstance();
         if (instance == null) return false;
-        Point rayStart = start;
-        // The volume shortcut test is a collider ray from the temporary
-        // navigation position to the destination's mid-body, not a sweep of
-        // the entity bounding box. In particular, water navigation supplies
-        // a mid-body start. Treating that point as the bottom of a swept box
-        // shifts the test upward and can incorrectly skip a clearance-
-        // critical ascent node in front of a submerged wall.
-        Point rayEnd = destination.add(
-                0, entity.getBoundingBox().height() * 0.5, 0);
-        Vec displacement = rayEnd.sub(rayStart).asVec();
+        // Water navigation tests visibility from the swimmer's middle. The
+        // waypoints and full-body collision sweeps use feet coordinates.
+        double halfHeight = entity.getBoundingBox().height() * 0.5;
+        if (navigationMode() == NavigationMode.WATER) start = start.add(0, halfHeight, 0);
+        Point rayEnd = destination.add(0, halfHeight, 0);
+        Vec displacement = rayEnd.sub(start).asVec();
         var result = CollisionUtils.handlePhysics(
                 instance, entity.getChunk(),
-                new BoundingBox(0, 0, 0),
-                rayStart.asPos(), displacement, null, false);
+                RAY_BOX, start.asPos(), displacement, null, false);
         if (result.newPosition().distance(rayEnd) > 1.0e-5) return false;
         if (context.profile().directPathIgnoresFluids()) return true;
 
@@ -197,7 +192,7 @@ public final class RouteGeometry {
         Block.Getter blocks = LoadedBlocks.view(instance);
         int samples = Math.max(1, (int) Math.ceil(displacement.length() * 20));
         for (int i = 0; i <= samples; i++) {
-            Point point = rayStart.add(displacement.mul((double) i / samples));
+            Point point = start.add(displacement.mul((double) i / samples));
             if (blocks.getBlock(point, Block.Getter.Condition.TYPE).liquid()) {
                 return false;
             }
@@ -205,21 +200,16 @@ public final class RouteGeometry {
         return true;
     }
 
-    /** Whether the entity's complete body can cut directly to a ground node. */
+    /** Whether the complete box can move directly between two feet positions. */
     public boolean canSweepTo(Point start, Point destination) {
         Entity entity = context.entity();
         Instance instance = entity.getInstance();
         if (instance == null) return false;
-        boolean midBody = navigationMode() == NavigationMode.WATER;
-        double trackingOffset = midBody
-                ? entity.getBoundingBox().height() * 0.5 : 0;
-        Point sweepStart = start.sub(0, trackingOffset, 0);
-        Point sweepDestination = destination.sub(0, trackingOffset, 0);
-        Vec displacement = sweepDestination.sub(sweepStart).asVec();
+        Vec displacement = destination.sub(start).asVec();
         var result = CollisionUtils.handlePhysics(
                 instance, entity.getChunk(), entity.getBoundingBox(),
-                sweepStart.asPos(), displacement, null, false);
-        return result.newPosition().distance(sweepDestination) <= 1.0e-5;
+                start.asPos(), displacement, null, false);
+        return result.newPosition().distance(destination) <= 1.0e-5;
     }
 
     public boolean isSpatialNode(PathNode node) {
@@ -227,15 +217,6 @@ public final class RouteGeometry {
                 || node.movement() == PathNode.Movement.SWIM
                 || node.movement() == PathNode.Movement.BREACH
                 || node.movement() == PathNode.Movement.FLY;
-    }
-
-    public Point waypointTrackingPosition() {
-        Entity entity = context.entity();
-        Point position = entity.getPosition();
-        boolean midBody = navigationMode() == NavigationMode.WATER;
-        return midBody
-                ? position.add(0, entity.getBoundingBox().height() * 0.5, 0)
-                : position;
     }
 
     public boolean isEntityInWater() {

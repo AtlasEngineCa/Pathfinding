@@ -36,7 +36,7 @@ public enum PathStop {
     LENGTH_BOUNDED,
     /**
      * No graph search produced this result. Shed, invalid, and synthesised
-     * results read this, as does any route replayed from a cached plan.
+     * results read this when no original search reason is available.
      */
     NOT_SEARCHED,
     /**

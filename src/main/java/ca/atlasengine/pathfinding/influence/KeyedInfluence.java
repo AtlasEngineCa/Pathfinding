@@ -37,6 +37,11 @@ record KeyedInfluence(NavigationInfluence delegate, Object key)
     }
 
     @Override
+    public NavigationInfluence forSearch() {
+        return delegate.forSearch();
+    }
+
+    @Override
     public boolean equals(Object object) {
         return object instanceof KeyedInfluence other
                 && delegate.getClass() == other.delegate.getClass()

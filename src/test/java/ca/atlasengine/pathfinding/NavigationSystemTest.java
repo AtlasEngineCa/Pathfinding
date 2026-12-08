@@ -754,6 +754,8 @@ class NavigationSystemTest {
             assertThrows(IllegalArgumentException.class,
                     () -> builder.profile(null));
             assertThrows(IllegalArgumentException.class,
+                    () -> builder.reachRange(-1));
+            assertThrows(IllegalArgumentException.class,
                     () -> builder.movementPerTick(0));
             assertThrows(IllegalArgumentException.class,
                     () -> builder.movementPerTick(Double.NaN));

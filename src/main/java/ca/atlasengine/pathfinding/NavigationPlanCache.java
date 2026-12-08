@@ -3,7 +3,6 @@ package ca.atlasengine.pathfinding;
 import net.minestom.server.coordinate.Point;
 
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -15,7 +14,7 @@ import java.util.Optional;
  */
 public final class NavigationPlanCache<K> {
     private final int capacity;
-    private final Map<K, Entry> plans;
+    private final LinkedHashMap<K, Entry> plans;
 
     public NavigationPlanCache(int capacity) {
         if (capacity <= 0) throw new IllegalArgumentException("capacity");
@@ -28,17 +27,17 @@ public final class NavigationPlanCache<K> {
         if (key == null || plan == null || !plan.usable()) {
             throw new IllegalArgumentException("key and usable plan required");
         }
+        Entry existing = plans.get(key);
+        if (existing != null && existing.worldRevision > worldRevision) return;
         plans.put(key, new Entry(worldRevision, plan));
-        while (plans.size() > capacity) {
-            plans.remove(plans.keySet().iterator().next());
-        }
+        if (plans.size() > capacity) plans.pollFirstEntry();
     }
 
     public synchronized Optional<NavigationPlan> get(
             K key, long worldRevision) {
         if (key == null) return Optional.empty();
         Entry entry = plans.get(key);
-        if (entry == null) return Optional.empty();
+        if (entry == null || entry.worldRevision > worldRevision) return Optional.empty();
         if (entry.worldRevision != worldRevision) {
             plans.remove(key);
             return Optional.empty();

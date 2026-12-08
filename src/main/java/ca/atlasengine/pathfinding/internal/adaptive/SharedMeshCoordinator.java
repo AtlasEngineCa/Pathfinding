@@ -12,8 +12,8 @@ import ca.atlasengine.pathfinding.internal.RouteLength;
 import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
-import ca.atlasengine.pathfinding.result.PathNodeCost;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import net.minestom.server.collision.BoundingBox;
@@ -614,7 +614,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         void reset(long revision, long tick) {
             worldRevision = revision;
             lastRequestTick = tick;
-            graph.edges.clear();
+            graph.clear();
             observedPlans.clear();
             certifiedPlans.clear();
             demote();
@@ -793,90 +793,74 @@ public final class SharedMeshCoordinator implements AutoCloseable {
     private static final class RouteGraph {
         final Map<EdgeKey, NavigationPlan> edges = new HashMap<>();
 
-        int nodeCount() {
-            return endpoints().size();
+        private final Set<MeshNode> endpoints = new HashSet<>();
+
+        void clear() {
+            edges.clear();
+            endpoints.clear();
         }
 
-        /**
-         * The answering source is passed in rather than rebuilt from the
-         * plan: a plan carries its start position but not the traversal
-         * snapshot that resolves it, so deriving one here would count two
-         * distinct mesh sources as one.
-         */
+        int nodeCount() {
+            return endpoints.size();
+        }
+
         boolean canRetain(SourceNode source, NavigationPlan plan,
                           TargetNode target, int maximumNodes) {
-            Set<MeshNode> nodes = endpoints();
-            for (PathNode node : plan.nodes()) {
-                nodes.add(new WaypointNode(WaypointIdentity.of(node)));
+            // The terminal edge ends at the target key. Only the connector needs a
+            // waypoint key when the plan consists of a single cell.
+            int waypointCount = Math.max(1, plan.nodes().size() - 1);
+            int remaining = maximumNodes - endpoints.size();
+            if (!endpoints.contains(source)) remaining--;
+            if (!endpoints.contains(target)) remaining--;
+            if (remaining < 0) return false;
+            if (waypointCount <= remaining) return true;
+            Set<WaypointNode> additions = new HashSet<>();
+            for (int i = 0; i < waypointCount; i++) {
+                WaypointNode waypoint = new WaypointNode(plan.nodes().get(i));
+                if (!endpoints.contains(waypoint) && additions.add(waypoint) && additions.size() > remaining)
+                    return false;
             }
-            nodes.add(source);
-            nodes.add(target);
-            return nodes.size() <= maximumNodes;
+            return true;
         }
 
-        /** Adds every missing segment and reports whether any was new. */
-        boolean retainPath(
-                SourceNode source, NavigationPlan plan, TargetNode target) {
+        boolean retainPath(SourceNode source, NavigationPlan plan, TargetNode target) {
             List<PathNode> nodes = plan.nodes();
-            if (nodes.isEmpty()) return false;
-            boolean added = false;
-            PathNode firstNode = nodes.getFirst();
-            WaypointNode firstWaypoint = new WaypointNode(
-                    WaypointIdentity.of(firstNode));
-            NavigationPlan connector = new NavigationPlan(
-                    plan.start(), firstNode.asVec(), plan.boundingBox(),
-                    plan.profile(), PathStatus.FOUND,
-                    List.of(firstNode), 0, 0, costs(plan, 0, 1));
-            added |= edges.putIfAbsent(
-                    new EdgeKey(source, firstWaypoint), connector) == null;
-            for (int index = 0; index < nodes.size() - 1; index++) {
-                PathNode first = nodes.get(index);
-                PathNode second = nodes.get(index + 1);
-                WaypointNode from = new WaypointNode(
-                        WaypointIdentity.of(first));
-                MeshNode to = index == nodes.size() - 2
-                        ? target
-                        : new WaypointNode(WaypointIdentity.of(second));
-                Point segmentTarget = to == target
-                        ? plan.target() : second.asVec();
-                NavigationPlan segment = new NavigationPlan(
-                        first.asVec(), segmentTarget, plan.boundingBox(),
-                        plan.profile(), to == target
-                                ? plan.status() : PathStatus.FOUND,
-                        List.of(first, second), 0, 0,
-                        costs(plan, index, index + 2));
-                added |= edges.putIfAbsent(
-                        new EdgeKey(from, to), segment) == null;
+            WaypointNode first = new WaypointNode(nodes.getFirst());
+            boolean added = retainEdge(source, first, plan, 0, 1);
+            if (nodes.size() == 1) return retainEdge(first, target, plan, 0, 1) || added;
+            for (int i = 1; i < nodes.size() - 1; i++) {
+                WaypointNode next = new WaypointNode(nodes.get(i));
+                added |= retainEdge(first, next, plan, i - 1, i + 1);
+                first = next;
             }
-            if (nodes.size() == 1) {
-                NavigationPlan terminal = new NavigationPlan(
-                        firstNode.asVec(), plan.target(), plan.boundingBox(),
-                        plan.profile(), plan.status(),
-                        List.of(firstNode), 0, 0, costs(plan, 0, 1));
-                added |= edges.putIfAbsent(
-                        new EdgeKey(firstWaypoint, target), terminal) == null;
-            }
-            return added;
+            return retainEdge(first, target, plan, nodes.size() - 2, nodes.size()) || added;
         }
 
-        /** The charged costs of one decomposed span, aligned with its nodes. */
-        private static List<PathNodeCost> costs(
-                NavigationPlan plan, int from, int to) {
-            return plan.nodeCosts().isEmpty()
-                    ? List.of() : plan.nodeCosts().subList(from, to);
+        private boolean retainEdge(MeshNode from, MeshNode to, NavigationPlan plan, int start, int end) {
+            EdgeKey key = new EdgeKey(from, to);
+            if (edges.containsKey(key)) return false;
+            boolean terminal = to instanceof TargetNode;
+            List<PathNode> nodes = plan.nodes().subList(start, end);
+            NavigationPlan segment = new NavigationPlan(
+                    from instanceof SourceNode ? plan.start() : nodes.getFirst().asVec(),
+                    terminal ? plan.target() : nodes.getLast().asVec(), plan.boundingBox(), plan.profile(),
+                    terminal ? plan.status() : PathStatus.FOUND, nodes, 0, 0,
+                    plan.nodeCosts().isEmpty() ? List.of() : plan.nodeCosts().subList(start, end),
+                    terminal ? plan.stop() : PathStop.REACHED);
+            edges.put(key, segment);
+            endpoints.add(from);
+            endpoints.add(to);
+            return true;
         }
 
         boolean removeEdgesInto(TargetNode target) {
-            return edges.keySet().removeIf(edge -> edge.to.equals(target));
-        }
-
-        private Set<MeshNode> endpoints() {
-            Set<MeshNode> nodes = new HashSet<>();
-            edges.keySet().forEach(edge -> {
-                nodes.add(edge.from);
-                nodes.add(edge.to);
-            });
-            return nodes;
+            if (!edges.keySet().removeIf(edge -> edge.to.equals(target))) return false;
+            endpoints.clear();
+            for (EdgeKey edge : edges.keySet()) {
+                endpoints.add(edge.from);
+                endpoints.add(edge.to);
+            }
+            return true;
         }
     }
 
@@ -901,7 +885,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             implements MeshNode {
     }
 
-    private record WaypointNode(WaypointIdentity waypoint)
+    private record WaypointNode(PathNode waypoint)
             implements MeshNode {
     }
 
@@ -921,20 +905,6 @@ public final class SharedMeshCoordinator implements AutoCloseable {
                     Double.doubleToLongBits(point.x()),
                     Double.doubleToLongBits(point.y()),
                     Double.doubleToLongBits(point.z()));
-        }
-    }
-
-    private record WaypointIdentity(
-            long x, long y, long z,
-            int graphX, int graphY, int graphZ,
-            PathNode.Movement movement) {
-        static WaypointIdentity of(PathNode node) {
-            return new WaypointIdentity(
-                    Double.doubleToLongBits(node.x()),
-                    Double.doubleToLongBits(node.y()),
-                    Double.doubleToLongBits(node.z()),
-                    node.graphX(), node.graphY(), node.graphZ(),
-                    node.movement());
         }
     }
 

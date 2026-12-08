@@ -1,18 +1,23 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
 import ca.atlasengine.pathfinding.adaptive.SharedNavigationRoute;
 import ca.atlasengine.pathfinding.adaptive.SharedRouteMesh;
 import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityType;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -51,8 +56,29 @@ class SharedRouteMeshTest {
         assertSame(combined, route.plan());
         assertEquals(3, combined.nodes().size());
         assertEquals(3.5, combined.target().x());
+        assertSame(cd, field.routeFrom("c").orElseThrow().plan());
+        assertEquals(Double.POSITIVE_INFINITY, field.costFrom(null));
         assertTrue(field.canReach("b"));
         assertFalse(field.canReach("unknown"));
+    }
+
+    @Test
+    void concurrentFollowersShareTheMaterializedCompositePlan() throws Exception {
+        var route = SharedRouteMesh.<String>builder(1)
+                .route("a", "b", segment(0, 1), 1)
+                .route("b", "c", segment(1, 2), 1)
+                .build().routesTo("c", 1).routeFrom("a").orElseThrow();
+        var start = new CyclicBarrier(8);
+        try (var workers = Executors.newFixedThreadPool(8)) {
+            var plans = new ArrayList<Future<NavigationPlan>>();
+            for (int i = 0; i < 8; i++) {
+                plans.add(workers.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return route.plan();
+                }));
+            }
+            for (var plan : plans) assertSame(plans.getFirst().get(), plan.get());
+        }
     }
 
     @Test
@@ -135,6 +161,9 @@ class SharedRouteMeshTest {
 
         assertEquals(PathStatus.PARTIAL, combined.status(),
                 "wall-climber fallback depends on retaining partial status");
+        assertEquals(PathStop.TERRAIN_UNLOADED, combined.stop());
+        assertEquals(PathStop.TERRAIN_UNLOADED, combined.withTarget(new Pos(8, 2, 1))
+                .withNodeCosts(new ArrayList<>()).result().stop());
         assertEquals(first.nodes().getFirst(), combined.nodes().getFirst());
         assertEquals(terminalPartial.nodes().getLast(),
                 combined.nodes().getLast());
@@ -156,7 +185,7 @@ class SharedRouteMeshTest {
         return new NavigationPlan(
                 plan.start(), plan.target(), plan.boundingBox(),
                 plan.profile(), status, plan.nodes(),
-                plan.visitedNodes(), plan.examinedNeighbors(), List.of());
+                plan.visitedNodes(), plan.examinedNeighbors(), List.of(), PathStop.TERRAIN_UNLOADED);
     }
 
     private static NavigationPlan segment(int from, int to) {

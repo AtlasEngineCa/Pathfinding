@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +41,27 @@ class AsyncEntityPathfindingServiceTest {
             assertTrue(world.workerObserved);
             assertEquals(4, service.parallelism());
             assertEquals(0, service.queuedCount());
+        }
+    }
+
+    @Test
+    void queuedMultiTargetSearchSnapshotsDestinationsAndSupersedesByKey() throws Exception {
+        BlockingWorld world = new BlockingWorld();
+        var request = request(world, 0);
+        try (var service = new AsyncEntityPathfindingService(1, 1)) {
+            service.submit(request);
+            assertTrue(world.entered.await(2, TimeUnit.SECONDS));
+            var stale = service.submitLatest("mob", request);
+            var targets = new ArrayList<>(List.of(new Pos(4, 1, 0), new Pos(-5, 1, 0)));
+            var latest = service.submitLatestToAny("mob", request, targets);
+            targets.clear();
+            world.release.countDown();
+
+            assertTrue(stale.isCancelled());
+            var result = latest.get(2, TimeUnit.SECONDS);
+            assertTrue(result.found());
+            assertEquals(-5, result.nodes().getLast().graphX());
+            assertEquals(PathStatus.INVALID_REQUEST, service.submitToAny(request, targets).join().status());
         }
     }
 
@@ -179,6 +201,35 @@ class AsyncEntityPathfindingServiceTest {
 
         assertTrue(running.isCancelled());
         assertTrue(queued.isCancelled());
+    }
+
+    @Test
+    void shutdownRejectsResubmissionFromCancellationCallback() throws Exception {
+        BlockingWorld world = new BlockingWorld();
+        try (var service = new AsyncEntityPathfindingService(1, 1)) {
+            var running = service.submit(request(world, 0));
+            assertTrue(world.entered.await(2, TimeUnit.SECONDS));
+            var retry = running.handle((result, failure) -> service.submit(request(world, 1)));
+            service.close();
+            assertSame(PathResult.SHED, retry.join().get(2, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void cancellationCallbackCanReplaceTheQueuedReplanAgain() throws Exception {
+        BlockingWorld world = new BlockingWorld();
+        try (var service = new AsyncEntityPathfindingService(1, 1)) {
+            service.submit(request(world, 0));
+            assertTrue(world.entered.await(2, TimeUnit.SECONDS));
+            var first = service.submitLatest("mob", request(world, 1));
+            var newest = first.handle((result, failure) -> service.submitLatest("mob", request(world, 3)));
+            var intermediate = service.submitLatest("mob", request(world, 2));
+            world.release.countDown();
+            assertTrue(intermediate.isCancelled());
+            var result = newest.join().get(2, TimeUnit.SECONDS);
+            assertTrue(result.found());
+            assertEquals(3, result.nodes().getLast().graphZ());
+        }
     }
 
     @Test

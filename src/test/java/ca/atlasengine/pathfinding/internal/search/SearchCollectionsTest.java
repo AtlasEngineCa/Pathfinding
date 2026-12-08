@@ -21,7 +21,6 @@ class SearchCollectionsTest {
             inserted.add(nodes.getOrCreate(x, y, z));
         }
         for (SearchNode node : inserted) {
-            assertSame(node, nodes.get(node.x, node.y, node.z));
             assertSame(node, nodes.getOrCreate(node.x, node.y, node.z));
         }
         assertNotSame(nodes.getOrCreate(0, 0, 0),

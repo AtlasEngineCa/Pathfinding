@@ -79,7 +79,7 @@ public final class TestWorlds {
             double movementPerTick) {
         return new EntityNavigationController(entity, service.metrics(),
                 profile, movementPerTick, builtin,
-                MovementExecutionMode.PHYSICS_VELOCITY,
+                MovementExecutionMode.PHYSICS_VELOCITY, 0,
                 NavigationRequestFactory.entityRandomOrNull(entity),
                 (key, request, priority) -> service.submitLatest(key, request),
                 new ControllerSchedulingOptions(1, service.parallelism(),

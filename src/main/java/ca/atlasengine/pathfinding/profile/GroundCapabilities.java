@@ -89,6 +89,10 @@ public final class GroundCapabilities {
         return toBuilder().climbables(capabilities).build();
     }
 
+    GroundCapabilities withFallDistance(int distance) {
+        return distance == maxFallDistance ? this : toBuilder().maxFallDistance(distance).build();
+    }
+
     private Builder toBuilder() {
         return builder()
                 .maxStepHeight(maxStepHeight)

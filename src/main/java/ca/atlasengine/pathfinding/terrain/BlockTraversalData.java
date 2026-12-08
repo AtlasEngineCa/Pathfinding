@@ -5,7 +5,8 @@ import net.minestom.server.coordinate.Point;
 import net.minestom.server.instance.block.Block;
 import net.minestom.server.instance.block.BlockFace;
 
-import java.util.Arrays;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.BitSet;
 import java.util.Set;
 
@@ -18,22 +19,15 @@ import java.util.Set;
  */
 public final class BlockTraversalData {
     private static final BlockFace[] BLOCK_FACES = BlockFace.values();
-    private static final Set<String> LAND_NEVER_IDS = Set.of(
-            "bamboo", "cake", "sea_pickle", "end_portal_frame",
-            "lightning_rod", "end_rod", "hopper", "bell", "lantern", "dirt_path",
+    private static final Set<String> IMPASSABLE_IDS = Set.of(
+            "cactus", "lava", "bamboo", "cake", "sea_pickle", "end_portal_frame",
+            "end_rod", "hopper", "bell", "dirt_path",
             "cocoa", "grindstone", "enchanting_table", "respawn_anchor",
-            "decorated_pot", "sculk_sensor", "stonecutter", "soul_sand",
+            "decorated_pot", "sculk_sensor", "calibrated_sculk_sensor", "stonecutter", "soul_sand",
             "azalea", "flowering_azalea", "farmland", "heavy_core",
             "chorus_plant", "chest", "trapped_chest", "ender_chest",
-            "brewing_stand", "conduit", "lectern", "iron_chain", "copper_chain",
-            "exposed_copper_chain", 
-            "weathered_copper_chain", "oxidized_copper_chain",
-            "waxed_copper_chain", "waxed_exposed_copper_chain",
-            "waxed_weathered_copper_chain", "waxed_oxidized_copper_chain", "composter",
-            "dragon_egg", "mud", "acacia_shelf", "bamboo_shelf", "birch_shelf", "cherry_shelf",
-            "crimson_shelf", "dark_oak_shelf", "jungle_shelf",
-            "mangrove_shelf", "oak_shelf", "pale_oak_shelf",
-            "spruce_shelf", "warped_shelf", "dried_ghast", "sniffer_egg",
+            "brewing_stand", "conduit", "lectern", "composter",
+            "dragon_egg", "mud", "dried_ghast", "sniffer_egg",
             "piston", "sticky_piston", "piston_head", "moving_piston",
             "glass_pane", "white_stained_glass_pane", "orange_stained_glass_pane",
             "magenta_stained_glass_pane", "light_blue_stained_glass_pane",
@@ -48,10 +42,10 @@ public final class BlockTraversalData {
             "player_head", "player_wall_head", "creeper_head", "creeper_wall_head",
             "dragon_head", "dragon_wall_head", "piglin_head", "piglin_wall_head"
     );
-    private static final String[] LAND_NEVER_TAGS = {
-            "slabs", "stairs", "beds", "anvil", "campfires", "candle_cakes",
+    private static final String[] IMPASSABLE_TAGS = {
+            "stairs", "fences", "walls", "speleothems", "beds", "anvil", "campfires", "candle_cakes",
             "cauldrons", "flower_pots", "wall_hanging_signs", "bars",
-            "copper_golem_statues"
+            "lightning_rods", "lanterns", "copper_chests", "chains"
     };
     private static final BitSet TRAPDOORS = tag("trapdoors");
     private static final BitSet DOORS = tag("doors");
@@ -64,13 +58,30 @@ public final class BlockTraversalData {
     private static final BitSet CLIMBABLE = tag("climbable");
     private static final BitSet FIRE = tag("fire");
     private static final BitSet CAMPFIRES = tag("campfires");
-    private static final BitSet BARS = tag("bars");
-    private static final BitSet STAIRS = tag("stairs");
-    private static final BitSet SLABS = tag("slabs");
-    private static final BitSet LAND_NEVER_BLOCKS = ids(LAND_NEVER_IDS);
-    private static final BitSet[] LAND_NEVER_MEMBERS =
-            Arrays.stream(LAND_NEVER_TAGS)
-                    .map(BlockTraversalData::tag).toArray(BitSet[]::new);
+    private static final BitSet WATER_FILLED = ids(Set.of(
+            "water", "bubble_column", "kelp", "kelp_plant", "seagrass", "tall_seagrass"));
+    private static final BitSet IMPASSABLE = barriers();
+    private static final BitSet LAND_ONLY_BARRIERS = tag("slabs");
+
+    private static final byte FLAG_COMPUTED = 1;
+    private static final byte FLAG_HAS_WATER_FLUID = 1 << 1;
+    private static final byte FLAG_WATER_PATHFINDABLE = 1 << 2;
+    private static final byte FLAG_LAND_PATHFINDABLE = 1 << 3;
+    private static final byte FLAG_OPEN = 1 << 4;
+    private static final byte[] STATE_FLAGS = new byte[Block.statesCount()];
+    private static final VarHandle BYTE_ARRAY =
+            MethodHandles.arrayElementVarHandle(byte[].class);
+
+    static {
+        LAND_ONLY_BARRIERS.or(tag("wooden_shelves"));
+        LAND_ONLY_BARRIERS.or(tag("copper_golem_statues"));
+    }
+
+    private static BitSet barriers() {
+        BitSet bits = ids(IMPASSABLE_IDS);
+        for (String name : IMPASSABLE_TAGS) bits.or(tag(name));
+        return bits;
+    }
 
     private BlockTraversalData() {
     }
@@ -107,7 +118,8 @@ public final class BlockTraversalData {
     }
 
     public static boolean isOpen(Block block) {
-        return Boolean.parseBoolean(property(block, "open", "false"));
+        if (block.air()) return false;
+        return (stateFlags(block) & FLAG_OPEN) != 0;
     }
 
     /**
@@ -214,10 +226,13 @@ public final class BlockTraversalData {
     }
 
     public static boolean isLandPathfindable(Block block) {
-        if (contains(LAND_NEVER_BLOCKS, block)) return false;
-        for (BitSet tag : LAND_NEVER_MEMBERS) {
-            if (contains(tag, block)) return false;
-        }
+        if (block.air()) return true;
+        return (stateFlags(block) & FLAG_LAND_PATHFINDABLE) != 0;
+    }
+
+    private static boolean computeLandPathfindable(Block block, boolean open) {
+        if (contains(IMPASSABLE, block) || contains(LAND_ONLY_BARRIERS, block)) return false;
+        if (isDoor(block) || isTrapdoor(block) || isFenceGate(block)) return open;
         // Thin snow remains traversable below five layers.
         if (block.compare(Block.SNOW)) {
             return Integer.parseInt(property(block, "layers", "1")) < 5;
@@ -242,35 +257,34 @@ public final class BlockTraversalData {
     }
 
     public static boolean hasWaterFluid(Block block) {
-        return block.compare(Block.WATER)
-                || Boolean.parseBoolean(
-                        property(block, "waterlogged", "false"));
+        if (block.air()) return false;
+        return (stateFlags(block) & FLAG_HAS_WATER_FLUID) != 0;
     }
 
-    /**
-     * WATER pathfindability after fluid membership. Most waterlogged blocks
-     * inherit the fluid-based default; these structural families override the
-     * method to false for every computation type.
-     */
+    /** Minecraft's WATER path computation predicate, also used to detect a breach above a cell. */
     public static boolean isWaterPathfindable(Block block) {
-        if (!hasWaterFluid(block)) return false;
-        if (isFence(block) || isFenceGate(block) || contains(BARS, block)) {
-            return false;
-        }
-        // Glass panes need no case of their own: every baseline pane is in
-        // LAND_NEVER_IDS, which is consulted below and reaches the same
-        // answer. A name-suffix test here would additionally have caught
-        // unrelated modded blocks ending in "_glass_pane".
-        // SlabBlock permits WATER traversal when waterlogged, whereas
-        // StairBlock overrides pathfindability to false for every computation
-        // type despite carrying water fluid.
-        if (contains(STAIRS, block)) return false;
-        if (contains(SLABS, block)) return true;
-        if (contains(LAND_NEVER_BLOCKS, block)) return false;
-        for (BitSet tag : LAND_NEVER_MEMBERS) {
-            if (contains(tag, block)) return false;
-        }
-        return true;
+        if (block.air()) return false;
+        return (stateFlags(block) & FLAG_WATER_PATHFINDABLE) != 0;
+    }
+
+    private static byte stateFlags(Block block) {
+        int state = block.stateId();
+        byte cached = (byte) BYTE_ARRAY.getOpaque(STATE_FLAGS, state);
+        if ((cached & FLAG_COMPUTED) != 0) return cached;
+        boolean open = Boolean.parseBoolean(property(block, "open", "false"));
+        boolean waterFluid = contains(WATER_FILLED, block)
+                || "true".equals(block.getProperty("waterlogged"));
+        boolean waterPathfindable = block.compare(Block.POWDER_SNOW)
+                || (waterFluid && !contains(IMPASSABLE, block));
+        boolean landPathfindable = computeLandPathfindable(block, open);
+        int bits = FLAG_COMPUTED;
+        if (waterFluid) bits |= FLAG_HAS_WATER_FLUID;
+        if (waterPathfindable) bits |= FLAG_WATER_PATHFINDABLE;
+        if (landPathfindable) bits |= FLAG_LAND_PATHFINDABLE;
+        if (open) bits |= FLAG_OPEN;
+        byte result = (byte) bits;
+        BYTE_ARRAY.setOpaque(STATE_FLAGS, state, result);
+        return result;
     }
 
     private static BitSet tag(String name) {

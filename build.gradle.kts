@@ -20,7 +20,7 @@ jmh {
 }
 
 group = "ca.atlasengine"
-version = "11.0.0"
+version = "12.0.0"
 
 repositories {
     mavenCentral()
@@ -62,10 +62,15 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-tasks.test {
+tasks.withType<Test>().configureEach {
     useJUnitPlatform()
     systemProperty("minestom.inside-test", "true")
     maxHeapSize = "1g"
+}
+
+tasks.test {
+    inputs.property("generatedNavigationCases", providers.environmentVariable("PATHFINDING_FUZZ_CASES").orElse("12"))
+    systemProperties(providers.systemPropertiesPrefixedBy("pathfinding.").get())
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -194,13 +199,20 @@ tasks.register<Test>("pathfindingAccuracy") {
     dependsOn(tasks.testClasses)
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
-    useJUnitPlatform()
-    systemProperty("minestom.inside-test", "true")
-    maxHeapSize = "1g"
     filter {
         includeTestsMatching("ca.atlasengine.pathfinding.HardMapOptimalityTest")
         includeTestsMatching("ca.atlasengine.pathfinding.PathOutputAuditTest")
         includeTestsMatching("ca.atlasengine.pathfinding.AdvancedTerrainTest")
+        includeTestsMatching("ca.atlasengine.pathfinding.BlockTraversalDataTest")
+        includeTestsMatching("ca.atlasengine.pathfinding.MobSizeRouteTest")
+        includeTestsMatching("ca.atlasengine.pathfinding.BuildHeightBoundaryTest")
+        includeTestsMatching("ca.atlasengine.pathfinding.WorldBoundaryE2ETest")
+        includeTestsMatching("ca.atlasengine.pathfinding.NavigationLifecycleBoundaryE2ETest.pursuitDiscardsUnconsumedPlanWhenWorldRevisionChanges")
+        includeTestsMatching("ca.atlasengine.pathfinding.PlanFollowToleranceTest")
+        includeTestsMatching("ca.atlasengine.pathfinding.NavigationLifecycleBoundaryE2ETest.volumeFollowerUsesTheOnlyOpeningAtTheDimensionCeiling")
+        includeTestsMatching("ca.atlasengine.pathfinding.ModularControllerE2ETest.swimmerClearsAConfinedSurfacePassage")
+        includeTestsMatching("ca.atlasengine.pathfinding.BuiltinProfileAuditTest")
+        includeTestsMatching("ca.atlasengine.pathfinding.NavigationEventTest.controllerReachRangeCanEndOnTheNearSideOfAWall")
         includeTestsMatching("ca.atlasengine.pathfinding.GroundNodePathfinderTest")
         includeTestsMatching(
                 "ca.atlasengine.pathfinding.internal.search.SpatialPathfinderTest")

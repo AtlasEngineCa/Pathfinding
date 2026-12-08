@@ -191,6 +191,7 @@ public final class MobTraversalProfile {
 
     private final String name;
     private final Map<TerrainType, Double> maluses;
+    private final double[] terrainCosts;
     private final boolean canPassDoors;
     private final BlockManipulationCapabilities blockManipulation;
     private final boolean canFloat;
@@ -203,6 +204,12 @@ public final class MobTraversalProfile {
     private MobTraversalProfile(Builder builder) {
         this.name = builder.name;
         this.maluses = Collections.unmodifiableMap(new EnumMap<>(builder.maluses));
+        TerrainType[] types = TerrainType.values();
+        this.terrainCosts = new double[types.length];
+        for (TerrainType type : types) {
+            Double override = maluses.get(type);
+            terrainCosts[type.ordinal()] = override != null ? override : TerrainCosts.baseline(type);
+        }
         this.canPassDoors = builder.canPassDoors;
         this.blockManipulation = builder.blockManipulation;
         this.canFloat = builder.canFloat;
@@ -217,6 +224,7 @@ public final class MobTraversalProfile {
                                 TerrainClassification classification) {
         this.name = source.name;
         this.maluses = source.maluses;
+        this.terrainCosts = source.terrainCosts;
         this.canPassDoors = source.canPassDoors;
         this.blockManipulation = source.blockManipulation;
         this.canFloat = source.canFloat;
@@ -239,8 +247,7 @@ public final class MobTraversalProfile {
     }
 
     public double malus(TerrainType type) {
-        Double override = maluses.get(type);
-        return override != null ? override : TerrainCosts.baseline(type);
+        return terrainCosts[type.ordinal()];
     }
 
     public Map<TerrainType, Double> overrides() {
@@ -282,7 +289,7 @@ public final class MobTraversalProfile {
         if (!canPassDoors || !blockManipulation.enabled()) return blocks;
         return (x, y, z, condition) -> {
             Block block = blocks.getBlock(x, y, z, condition);
-            return BlockTraversalData.isClosedManipulable(
+            return block.air() ? block : BlockTraversalData.isClosedManipulable(
                     block, blockManipulation) ? Block.AIR : block;
         };
     }

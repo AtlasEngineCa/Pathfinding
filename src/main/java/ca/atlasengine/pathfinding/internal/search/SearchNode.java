@@ -1,5 +1,6 @@
 package ca.atlasengine.pathfinding.internal.search;
 
+import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 
 /**
@@ -12,7 +13,8 @@ final class SearchNode {
     final int z;
     TerrainType type = TerrainType.BLOCKED;
     TerrainType classifiedType;
-    boolean typeComputed;
+    InfluenceResult volumeInfluence;
+    double influencedGroundMalus = Double.NaN;
     double malus = Double.NEGATIVE_INFINITY;
     /**
      * The malus charged when this node was last relaxed. Evaluators keep
@@ -20,16 +22,18 @@ final class SearchNode {
      * to be captured at relaxation time.
      */
     double chargedMalus;
+    boolean containsWater;
+    boolean hasOpenable;
     boolean hardBlocked;
     boolean settled;
     float travelCost;
-    float estimate;
+    float nearestDistance;
     float rank;
     float routeLength;
+    int depth;
     SearchNode previous;
     int frontierSlot = -1;
-    double floor;
-    boolean floorComputed;
+    double floor = Double.NaN;
 
     SearchNode(int x, int y, int z) {
         this.x = x;

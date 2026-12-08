@@ -3,11 +3,15 @@ package ca.atlasengine.pathfinding.profile;
 import ca.atlasengine.pathfinding.terrain.BuiltinMobProfiles;
 import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
+import net.minestom.server.MinecraftServer;
 import net.minestom.server.entity.Entity;
+import net.minestom.server.entity.EntityCreature;
+import net.minestom.server.entity.attribute.Attribute;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.entity.metadata.AgeableMobMeta;
 
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Selects an evaluator and behavior profile for baseline entity families.
@@ -47,22 +51,29 @@ public final class BuiltinNavigationProfiles {
             EntityType.COPPER_GOLEM, 48.0,
             EntityType.VILLAGER, 48.0);
 
+    private static final int COMFORTABLE_FALL = 3;
+    private static final GroundCapabilities PASSIVE_GROUND =
+            GroundCapabilities.builder().maxFallDistance(COMFORTABLE_FALL).build();
+    private static final Map<EntityType, NavigationProfile> PROFILES = new ConcurrentHashMap<>();
+
     public static NavigationProfile forEntityType(EntityType type) {
         if (type == null) throw new IllegalArgumentException("type");
+        return PROFILES.computeIfAbsent(type, BuiltinNavigationProfiles::createProfile);
+    }
+
+    private static NavigationProfile createProfile(EntityType type) {
         MobTraversalProfile malus = BuiltinMobProfiles.forEntityType(type);
         NavigationMode navigation =
                 MODES.getOrDefault(type, NavigationMode.GROUND);
         GroundCapabilities capabilities;
         if (type == EntityType.CAMEL || type == EntityType.CAMEL_HUSK) {
             capabilities = GroundCapabilities.builder()
-                    .maxStepHeight(1.5)
+                    .maxStepHeight(1.5).maxFallDistance(COMFORTABLE_FALL)
                     .build();
         } else if (type == EntityType.WARDEN) {
-            capabilities = GroundCapabilities.builder()
-                    .horizontalEdgeCost(true)
-                    .build();
+            capabilities = PASSIVE_GROUND.withHorizontalEdgeCost(true);
         } else {
-            capabilities = GroundCapabilities.STANDARD;
+            capabilities = PASSIVE_GROUND;
         }
         return NavigationProfile.builder(navigation, malus, capabilities)
                 .allowBreaching(type == EntityType.DOLPHIN)
@@ -80,12 +91,27 @@ public final class BuiltinNavigationProfiles {
     public static NavigationProfile forEntity(Entity entity) {
         if (entity == null) throw new IllegalArgumentException("entity");
         NavigationProfile base = forEntityType(entity.getEntityType());
-        if (entity.getEntityType() != EntityType.HAPPY_GHAST
-                || !(entity.getEntityMeta() instanceof AgeableMobMeta age)
-                || !age.isBaby()) {
+        if (entity.getEntityType() == EntityType.HAPPY_GHAST
+                && entity.getEntityMeta() instanceof AgeableMobMeta age && age.isBaby()) {
+            return base.withNavigationType(NavigationMode.FLYING);
+        }
+        if (!(entity instanceof EntityCreature mob) || mob.getTarget() == null
+                || base.mode() == NavigationMode.FLYING || base.mode() == NavigationMode.WATER) {
             return base;
         }
-        return base.withNavigationType(NavigationMode.FLYING);
+        // Minecraft's Mob#getMaxFallDistance reserves health for combat.
+        // Creepers spend all but their last health point regardless of difficulty.
+        int fall;
+        if (mob.getEntityType() == EntityType.CREEPER) {
+            fall = (int) Math.floor(mob.getHealth() - 1 + COMFORTABLE_FALL);
+        } else {
+            float maxHealth = (float) mob.getAttribute(Attribute.MAX_HEALTH).getValue();
+            int budget = (int) (mob.getHealth() - maxHealth * 0.33F);
+            budget -= (3 - MinecraftServer.getDifficulty().getId()) * 4;
+            fall = COMFORTABLE_FALL + Math.max(0, budget);
+        }
+        return base.withGroundCapabilities(base.groundCapabilities()
+                .withFallDistance(Math.clamp(fall, 0, (int) GroundCapabilities.MAX_FALL_DISTANCE)));
     }
 
     /**

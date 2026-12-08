@@ -7,6 +7,7 @@ import ca.atlasengine.pathfinding.result.PathNode;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
+import net.minestom.server.entity.attribute.Attribute;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.block.Block;
 import net.minestom.testing.Env;
@@ -81,6 +82,7 @@ class EveryBuiltinMobE2ETest {
         Pos start = startFor(type, mode);
         Pos goal = goalFor(type, mode);
         TrackedCreature mob = new TrackedCreature(type);
+        if (type == EntityType.ENDER_DRAGON) mob.getAttribute(Attribute.FOLLOW_RANGE).setBaseValue(64);
         mob.setInstance(instance, start).join();
         EntityNavigationController controller =
                 TestWorlds.controller(mob, service, profile, 0.2);
@@ -109,6 +111,7 @@ class EveryBuiltinMobE2ETest {
     }
 
     private static Pos startFor(EntityType type, NavigationMode mode) {
+        if (type == EntityType.ENDER_DRAGON) return new Pos(-14.5, 40, -25.5);
         if (SHAPED_GROUND_COURSE_TYPES.contains(type)) {
             return new Pos(0.5, 40, 70.5);
         }
@@ -121,6 +124,7 @@ class EveryBuiltinMobE2ETest {
     }
 
     private static Pos goalFor(EntityType type, NavigationMode mode) {
+        if (type == EntityType.ENDER_DRAGON) return new Pos(16.5, 40, -25.5);
         // Keep the route inside the default 16-block search horizon, while
         // making it longer than half of even the dragon's 16-block body.
         double goalX = type.width() >= 6 ? 10.5 : 8.5;
@@ -140,6 +144,8 @@ class EveryBuiltinMobE2ETest {
         for (int y = 40; y <= 55; y++) {
             for (int z = -1; z <= 1; z++) {
                 instance.setBlock(3, y, z, Block.STONE);
+                // The dragon gets a longer lane so its 16-block body starts and ends clear.
+                instance.setBlock(3, y, z - 26, Block.STONE);
             }
         }
 

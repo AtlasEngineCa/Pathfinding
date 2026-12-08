@@ -47,12 +47,13 @@ class HardMapOptimalityTest {
             assertTrue(Double.isFinite(expected), "oracle fixture has no route");
 
             PathResult result = GroundSearches.find(world, new Pos(start.x + volume * 0.5, 1,
-                            start.z + volume * 0.5), new Pos(goal.x + volume * 0.5, 1,
-                            goal.z + volume * 0.5), box, MobTraversalProfile.DEFAULT, 160, 8,
+                            start.z + volume * 0.5), new Pos(goal.x, 1, goal.z), box, MobTraversalProfile.DEFAULT, 160, 8,
                             GroundCapabilities.STANDARD, SearchControl.NONE);
 
             assertTrue(result.found(),
                     () -> "width=" + width + ", nodes=" + result.nodes());
+            assertEquals(start, anchor(result.nodes().getFirst(), volume));
+            assertEquals(goal, anchor(result.nodes().getLast(), volume));
             assertLegal(result, walls, volume);
             double actual = graphLength(result, volume);
             System.out.printf(java.util.Locale.ROOT,

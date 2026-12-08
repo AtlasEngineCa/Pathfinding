@@ -30,11 +30,13 @@ public final class NavigationRequestFactory {
     private static final double SMALL_FLYER_EXTENT = 1;
     private static final int SMALL_FLYER_START_SAMPLES = 10;
     private final Entity entity;
+    private final int reachRange;
     private final boolean refreshBuiltinProfile;
     private final RandomGenerator startNodeRandom;
 
     public NavigationRequestFactory(Entity entity, boolean refreshBuiltinProfile,
-                                    RandomGenerator startNodeRandom) {
+                                    RandomGenerator startNodeRandom, int reachRange) {
+        this.reachRange = reachRange;
         this.entity = entity;
         this.refreshBuiltinProfile = refreshBuiltinProfile;
         this.startNodeRandom = startNodeRandom;
@@ -46,10 +48,10 @@ public final class NavigationRequestFactory {
                                    double searchRangeMultiplier, boolean entityInWater) {
         double searchRange = searchRange(entity, refreshBuiltinProfile)
                 * searchRangeMultiplier;
-        return NavigationRequest.builder(instance, start, destination, box,
+        return NavigationRequest.builder(instance, start, Footprint.graphPosition(destination, box), box,
                         snapshotRailState(profile, instance, start))
                 .maxPathLength(searchRange)
-                .reachRange(0)
+                .reachRange(reachRange)
                 .maxVisitedMultiplier(searchRangeMultiplier)
                 .influences(influences)
                 .entityState(snapshotEntityState(profile, instance, entityInWater))

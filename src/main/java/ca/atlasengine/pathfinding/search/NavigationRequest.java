@@ -2,7 +2,6 @@ package ca.atlasengine.pathfinding.search;
 
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.Footprint;
-import ca.atlasengine.pathfinding.internal.search.GroundSearchSpec;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import net.minestom.server.collision.BoundingBox;
@@ -16,6 +15,10 @@ import static ca.atlasengine.pathfinding.internal.Points.finite;
 
 /**
  * Immutable input for one entity-aware path search.
+ * The start is the entity's world position at its feet. The target identifies
+ * a graph cell by its block coordinates. For a wide body a graph cell anchors
+ * the minimum corner of its footprint, so its waypoint can be offset from the
+ * target. Entity controllers handle this conversion for world destinations.
  *
  * <p>Use {@link #builder(Block.Getter, Point, Point, BoundingBox,
  * NavigationProfile)} so search limits are named at the call site.</p>
@@ -34,6 +37,8 @@ public record NavigationRequest(
         EntityTraversalState entityState,
         double nodeSearchRange
 ) {
+    private static final int OVERWORLD_SEA_LEVEL = 63;
+
     /** Hard ceiling on per-node footprint work, well above any baseline mob. */
     public static final double MAX_BOUNDING_BOX_EXTENT = 64;
     /** Bounds the cubic block scan performed when classifying one graph cell. */
@@ -114,7 +119,7 @@ public record NavigationRequest(
         private int reachRange;
         private double maxVisitedMultiplier = 1;
         private List<NavigationInfluence> influences = List.of();
-        private int seaLevel = GroundSearchSpec.OVERWORLD_SEA_LEVEL;
+        private int seaLevel = OVERWORLD_SEA_LEVEL;
         private EntityTraversalState entityState = EntityTraversalState.GROUNDED;
         private double nodeSearchRange;
         private boolean explicitNodeSearchRange;

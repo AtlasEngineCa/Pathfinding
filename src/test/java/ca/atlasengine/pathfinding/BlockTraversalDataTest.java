@@ -7,6 +7,10 @@ import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.instance.block.Block;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -15,6 +19,38 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BlockTraversalDataTest {
+
+    @Test
+    void allBlockStatesMatchMinecraft262() throws NoSuchAlgorithmException {
+        // Reference from Minecraft 26.2 WalkNodeEvaluator.getPathTypeFromState,
+        // BlockState.isPathfindable(LAND/WATER) and FluidState.is(FluidTags.WATER).
+        // Pair blocks by name and properties, then order by Minestom state ID.
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        int states = Block.values().stream().mapToInt(block -> block.possibleStates().size()).sum();
+        assertEquals(32_366, states);
+        for (int id = 0; id < states; id++) {
+            Block block = Block.fromStateId(id);
+            String row = id + " " + TerrainClassifier.raw(block).name()
+                    + " " + BlockTraversalData.isLandPathfindable(block)
+                    + " " + BlockTraversalData.isWaterPathfindable(block)
+                    + " " + BlockTraversalData.hasWaterFluid(block) + "\n";
+            digest.update(row.getBytes(StandardCharsets.UTF_8));
+        }
+        assertEquals("9c32770dd47417a1c57190bcffe5c51e5fd18823b384bb363675f4d0276fd992",
+                HexFormat.of().formatHex(digest.digest()));
+    }
+
+    @Test
+    void fluidAndTraversalAreIndependentBlockStateProperties() {
+        assertEquals(TerrainType.WATER, TerrainClassifier.raw(Block.KELP));
+        assertEquals(TerrainType.WATER, TerrainClassifier.raw(Block.LADDER.withProperty("waterlogged", "true")));
+        Block chest = Block.WAXED_OXIDIZED_COPPER_CHEST.withProperty("waterlogged", "true");
+        assertTrue(BlockTraversalData.hasWaterFluid(chest));
+        assertFalse(BlockTraversalData.isWaterPathfindable(chest));
+        assertEquals(TerrainType.BLOCKED, TerrainClassifier.raw(chest));
+        assertTrue(BlockTraversalData.isWaterPathfindable(Block.POWDER_SNOW));
+        assertFalse(BlockTraversalData.hasWaterFluid(Block.POWDER_SNOW));
+    }
 
     @Test
     void registryTagsResolveDirectAndNestedMembers() {

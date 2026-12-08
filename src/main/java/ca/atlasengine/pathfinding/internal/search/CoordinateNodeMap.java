@@ -3,17 +3,24 @@ package ca.atlasengine.pathfinding.internal.search;
 /** Search-local, allocation-free coordinate table with full integer keys. */
 final class CoordinateNodeMap {
     private static final float LOAD = 0.65F;
-    private int[] xs = new int[256];
-    private int[] ys = new int[256];
-    private int[] zs = new int[256];
-    private SearchNode[] values = new SearchNode[256];
-    private int mask = 255;
-    private int resizeAt = (int) (256 * LOAD);
+    private SearchNode[] values;
+    private int mask;
+    private int resizeAt;
     private int size;
 
+    CoordinateNodeMap() {
+        this(256);
+    }
+
+    CoordinateNodeMap(int initialCapacity) {
+        int capacity = Math.max(64, Integer.highestOneBit(initialCapacity - 1) << 1);
+        this.values = new SearchNode[capacity];
+        this.mask = capacity - 1;
+        this.resizeAt = (int) (capacity * LOAD);
+    }
+
     SearchNode get(int x, int y, int z) {
-        int slot = locate(x, y, z);
-        return values[slot];
+        return values[locate(x, y, z)];
     }
 
     SearchNode getOrCreate(int x, int y, int z) {
@@ -21,9 +28,6 @@ final class CoordinateNodeMap {
         SearchNode existing = values[slot];
         if (existing != null) return existing;
         SearchNode created = new SearchNode(x, y, z);
-        xs[slot] = x;
-        ys[slot] = y;
-        zs[slot] = z;
         values[slot] = created;
         if (++size >= resizeAt) grow();
         return created;
@@ -33,32 +37,21 @@ final class CoordinateNodeMap {
         int slot = mix(x, y, z) & mask;
         while (true) {
             SearchNode value = values[slot];
-            if (value == null || xs[slot] == x && ys[slot] == y
-                    && zs[slot] == z) return slot;
+            if (value == null || value.x == x && value.y == y
+                    && value.z == z) return slot;
             slot = slot + 1 & mask;
         }
     }
 
     private void grow() {
-        int[] oldX = xs;
-        int[] oldY = ys;
-        int[] oldZ = zs;
         SearchNode[] oldValues = values;
         int capacity = oldValues.length << 1;
-        xs = new int[capacity];
-        ys = new int[capacity];
-        zs = new int[capacity];
         values = new SearchNode[capacity];
         mask = capacity - 1;
         resizeAt = (int) (capacity * LOAD);
-        for (int index = 0; index < oldValues.length; index++) {
-            SearchNode value = oldValues[index];
+        for (SearchNode value : oldValues) {
             if (value == null) continue;
-            int slot = locate(oldX[index], oldY[index], oldZ[index]);
-            xs[slot] = oldX[index];
-            ys[slot] = oldY[index];
-            zs[slot] = oldZ[index];
-            values[slot] = value;
+            values[locate(value.x, value.y, value.z)] = value;
         }
     }
 

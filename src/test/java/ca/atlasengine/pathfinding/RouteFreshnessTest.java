@@ -17,6 +17,8 @@ import net.minestom.server.instance.block.Block;
 import net.minestom.testing.Env;
 import net.minestom.testing.EnvTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -120,13 +122,15 @@ class RouteFreshnessTest {
      * cell and sweepable by the entity's own bounding box, across the seam as
      * everywhere else.
      */
-    @Test
-    void everySplicedRouteIsContiguousAndSweepable(Env env) {
+    @ParameterizedTest
+    @ValueSource(doubles = {0.6, 1.0, 1.8})
+    void everySplicedRouteIsContiguousAndSweepable(double width, Env env) {
         PursuitHarness.SearchGate gate = new PursuitHarness.SearchGate();
         Instance instance = loadedGatedFlatInstance(env, gate);
         obstruct(instance);
         EntityCreature actor = TestWorlds.spawn(instance, EntityType.ZOMBIE,
                 new Pos(0.5, SURFACE_Y, 0.5));
+        actor.setBoundingBox(width, actor.getBoundingBox().height(), width);
         for (int settle = 0; settle < 3; settle++) env.tick();
 
         NavigationSystem system = NavigationSystem.builder()

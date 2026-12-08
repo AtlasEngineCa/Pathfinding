@@ -31,6 +31,7 @@ public final class NavigationPlanParity {
             NavigationPlan individual, NavigationPlan shared) {
         return individual != null && shared != null
                 && individual.status() == shared.status()
+                && individual.stop() == shared.stop()
                 && individual.boundingBox().equals(shared.boundingBox())
                 && individual.profile().equals(shared.profile())
                 && samePoint(individual.start(), shared.start())

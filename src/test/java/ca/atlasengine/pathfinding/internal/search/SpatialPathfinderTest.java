@@ -22,6 +22,8 @@ import net.minestom.server.entity.EntityType;
 import net.minestom.server.instance.block.Block;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -245,6 +247,52 @@ class SpatialPathfinderTest {
     }
 
     @Test
+    void strongPreferencesReduceCostsWithoutClosingAirOrWaterCells() {
+        for (EntityType type : List.of(EntityType.BEE, EntityType.COD)) {
+            Block medium = type == EntityType.COD ? Block.WATER : Block.AIR;
+            var request = NavigationRequest.builder((x, y, z, condition) -> medium,
+                            new Vec(0.5, 1, 0.5), new Vec(3.5, 1, 0.5), SMALL,
+                            BuiltinNavigationProfiles.forEntityType(type))
+                    .influences(List.of((world, point, box) -> InfluenceResult.preference(100, "preferred")))
+                    .build();
+            var path = pathfinder.findPath(request, SearchControl.NONE);
+            assertTrue(path.found(), path::toString);
+            assertEquals(3, path.nodes().getLast().graphX());
+            assertTrue(path.nodeCosts().stream().allMatch(cost -> cost.malus() == 0));
+        }
+    }
+
+    @Test
+    void everyFlightDirectionRequiresClearCellsThroughoutItsUnitBox() {
+        List<Vec> directions = new ArrayList<>();
+        for (int x = -1; x <= 1; x++) {
+            for (int y = -1; y <= 1; y++) {
+                for (int z = -1; z <= 1; z++) {
+                    if (x != 0 || y != 0 || z != 0) directions.add(new Vec(x, y, z));
+                }
+            }
+        }
+        for (Vec wall : directions) {
+            TestWorld world = new TestWorld().set(wall.blockX(), wall.blockY(), wall.blockZ(), Block.STONE);
+            var request = NavigationRequest.builder(world, Vec.ZERO, Vec.ONE, SMALL, flyingProfile()).build();
+            var evaluator = new FlyNodeEvaluator(request, SearchControl.NONE);
+            Set<Vec> actual = new HashSet<>();
+            for (SearchNode node : evaluator.getNeighbors(evaluator.getStart())) {
+                actual.add(new Vec(node.x, node.y, node.z));
+            }
+            for (Vec step : directions) {
+                boolean crossesWall = betweenOriginAnd(wall.x(), step.x())
+                        && betweenOriginAnd(wall.y(), step.y()) && betweenOriginAnd(wall.z(), step.z());
+                assertEquals(!crossesWall, actual.contains(step), () -> "wall=" + wall + " step=" + step);
+            }
+        }
+    }
+
+    private static boolean betweenOriginAnd(double coordinate, double end) {
+        return coordinate >= Math.min(0, end) && coordinate <= Math.max(0, end);
+    }
+
+    @Test
     void flyerCannotCutThreeAxisCornerPastPairwiseBlocker() {
         TestWorld world = new TestWorld().set(1, 1, 0, Block.STONE);
 
@@ -276,6 +324,22 @@ class SpatialPathfinderTest {
         assertTrue(result.nodes().size() > 2,
                 "a hard modular influence on a required intermediate must "
                         + "prevent the direct diagonal");
+    }
+
+    @Test
+    void forbiddenWalkableCellCannotBeAFlyersStart() {
+        TestWorld world = new TestWorld().set(0, 0, 0, Block.STONE);
+        NavigationProfile base = flyingProfile();
+        NavigationProfile profile = base.withMobProfile(MobTraversalProfile.builder("air_only")
+                .from(base.mobProfile()).malus(TerrainType.WALKABLE, -1).build());
+        var request = NavigationRequest.builder(world, new Vec(0.5, 1, 0.5),
+                        new Vec(0.5, 3, 0.5), SMALL, profile)
+                .entityState(new EntityTraversalState(false, false, Set.of(), -64, 319,
+                        List.of(new Vec(0, 2, 0)))).build();
+
+        PathResult result = pathfinder.findPath(request, SearchControl.NONE);
+        assertTrue(result.found(), result::toString);
+        assertEquals(2, result.nodes().getFirst().graphY());
     }
 
     @Test
@@ -433,6 +497,21 @@ class SpatialPathfinderTest {
         assertEquals(0, evaluator.malusAt(new Vec(0, 0, 0)),
                 "a later dry cell makes the volume BREACH, but the water "
                         + "anchor must not receive the empty-fluid penalty");
+    }
+
+    @Test
+    void flyingNeighborsAtCoordinateLimitsAreDistinctAndAdjacent() {
+        NavigationRequest request = NavigationRequest.builder(new TestWorld(),
+                Vec.ZERO, new Vec(1, 0, 0), SMALL, flyingProfile()).build();
+        FlyNodeEvaluator evaluator = new FlyNodeEvaluator(request, SearchControl.NONE);
+        for (int x : new int[]{Integer.MIN_VALUE, Integer.MAX_VALUE}) {
+            SearchNode current = evaluator.node(new Vec(x, 1, 0));
+            List<SearchNode> neighbors = evaluator.getNeighbors(current);
+            assertEquals(17, neighbors.size());
+            assertEquals(17, new HashSet<>(neighbors).size());
+            assertFalse(neighbors.contains(current));
+            assertTrue(neighbors.stream().allMatch(node -> Math.abs((long) node.x - x) <= 1));
+        }
     }
 
     private PathResult find(TestWorld world, Vec start, Vec target,

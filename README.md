@@ -76,10 +76,23 @@ controller.close();
 navigation.close();
 ```
 
+For editable worlds, call `navigation.watchBlockChanges(instance)` once per
+instance. The next controller tick coalesces relevant edits into one replan
+from the mob’s current position. This covers changes to the remaining route,
+including its footing and headroom. While a search is pending or has ended
+short, edits within its search range can also trigger a retry. Opening a
+blocked passage therefore needs no second `moveTo` call. To forward edits
+yourself, use `navigation.notifyBlockChanged(instance, position)` after writing
+the block. For shared-mesh pursuit, advance the world revision passed to
+`pursuit.tick(worldRevision, currentTick)` when collision geometry changes.
+
 Searching happens off the tick thread, following happens on it, and you never
 wait for a path. `moveTo` is cheap enough to call every tick: the mob keeps its
 current route until the replacement lands, so a chased target never stands
-still.
+still. To end a movement command while keeping the controller, call
+`controller.stop()` on the tick thread. A later `moveTo` or `follow` starts a new route.
+For a moving entity, pass `EntityTargets.supportedPosition(target)` to `moveTo`
+when updating its destination.
 
 `controller.state()` reports progress: `COMPLETED` arrived, `PARTIAL` ran out
 short of the goal, `STUCK` cannot walk the route it has. Chunks that are not
@@ -87,10 +100,26 @@ loaded count as solid, so a mob heading into them stops at the edge with
 `controller.routeStop() == PathStop.TERRAIN_UNLOADED`; call `moveTo` again once
 they load.
 
-Need a fixed profile, another speed, or direct movement? Use
+Need a fixed profile, another speed, a reach radius, or direct movement? Use
 `navigation.controllerBuilder(mob)`.
 
-That is the whole everyday API; see the [wiki](https://github.com/AtlasEngineCa/Pathfinding/wiki).
+The controller's `reachRange(n)` lets the search end within *n* blocks of the
+target cell, using Manhattan distance across all three axes. The default is
+zero. The follower still walks to the selected endpoint. Low-level requests use
+`NavigationRequest.Builder.reachRange(n)` for the same rule.
+
+Built-in ground profiles allow a three-block fall at rest. Controllers using a
+live built-in profile update this budget from the mob's combat target, health,
+and server difficulty. A fixed profile keeps its configured fall limit.
+
+For more controller settings see the [wiki](https://github.com/AtlasEngineCa/Pathfinding/wiki).
+
+For a mob that can use any of several destinations, such as several exits,
+`EntityPathfinder.findPathToAny(request, exits, control)` searches them with one
+shared visit budget. On a `NavigationSystem` or `AsyncEntityPathfindingService`, use
+`submitToAny(request, exits)` or `submitLatestToAny(mobId, request, exits)`.
+Both snapshot the destination list at submission. The keyed version cancels
+any unfinished replan for the same key.
 
 ### Adding as a dependency
 

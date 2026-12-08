@@ -3,9 +3,7 @@ package ca.atlasengine.pathfinding.internal.search;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.BoxCollision;
-import ca.atlasengine.pathfinding.internal.Footprint;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
@@ -60,32 +58,37 @@ final class ClimbSupport {
         return neighbor;
     }
 
-    void addNeighbors(SearchNode current, List<SearchNode> result) {
+    void addNeighbors(SearchNode current, boolean currentOnClimbable, List<SearchNode> result) {
         if (!capabilities.enabled()) return;
         if (capabilities.allowAscending()
-                && connected(current.x, current.y, current.z, 1)) {
+                && connected(current.x, current.y, current.z, currentOnClimbable, 1)) {
             evaluator.countExamined();
-            SearchNode up = entryNode(
-                    current.x, current.y + 1, current.z);
-            if (evaluator.validCardinal(up, current)
-                    && !result.contains(up)) {
-                result.add(up);
+            SearchNode existing = evaluator.getNode(current.x, current.y + 1, current.z);
+            if (existing == null || !existing.settled) {
+                SearchNode up = entryNode(
+                        current.x, current.y + 1, current.z);
+                if (evaluator.validCardinal(up, current)
+                        && !result.contains(up)) {
+                    result.add(up);
+                }
             }
         }
         if (capabilities.allowDescending()
-                && connected(current.x, current.y, current.z, -1)) {
+                && connected(current.x, current.y, current.z, currentOnClimbable, -1)) {
             evaluator.countExamined();
-            SearchNode down = entryNode(
-                    current.x, current.y - 1, current.z);
-            if (evaluator.validCardinal(down, current)
-                    && !result.contains(down)) {
-                result.add(down);
+            SearchNode existing = evaluator.getNode(current.x, current.y - 1, current.z);
+            if (existing == null || !existing.settled) {
+                SearchNode down = entryNode(
+                        current.x, current.y - 1, current.z);
+                if (evaluator.validCardinal(down, current)
+                        && !result.contains(down)) {
+                    result.add(down);
+                }
             }
         }
     }
 
-    private boolean connected(int x, int y, int z, int dy) {
-        boolean here = climbableAt(x, y, z);
+    private boolean connected(int x, int y, int z, boolean here, int dy) {
         boolean next = climbableAt(x, y + dy, z);
         if (!here && !next) return false;
         // One clear node beyond the end of a column permits a safe exit.
@@ -119,14 +122,22 @@ final class ClimbSupport {
      * The waypoint the evaluator's {@code result()} emits for this node.
      * Clearing any other point would clear one the follower never stands at.
      */
-    private Point waypoint(int x, int y, int z) {
+    Point waypoint(int x, int y, int z) {
         BoundingBox box = evaluator.box;
-        return new Vec(
-                waypointX(x, y, z,
-                        Footprint.width(box) * 0.5),
-                evaluator.waypointY(x, y, z),
-                waypointZ(x, y, z,
-                        Footprint.depth(box) * 0.5));
+        double dx = evaluator.width * 0.5;
+        double dz = evaluator.depth * 0.5;
+        Block block = evaluator.blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
+        if (block.compare(Block.LADDER)) {
+            // Keep the entity just outside the ladder face during vertical sweeps.
+            String facing = block.getProperty("facing");
+            switch (facing == null ? "north" : facing) {
+                case "west" -> dx = -anchorOffset(dx, box.width());
+                case "east" -> dx = 1 + anchorOffset(dx, box.width());
+                case "north" -> dz = -anchorOffset(dz, box.depth());
+                case "south" -> dz = 1 + anchorOffset(dz, box.depth());
+            }
+        }
+        return new Vec(x + dx, evaluator.waypointY(x, y, z), z + dz);
     }
 
     /**
@@ -149,65 +160,16 @@ final class ClimbSupport {
                 && (climbableAt(x, y, z) || climbableAt(x, y - 1, z));
     }
 
-    boolean isClimbMove(PathNode previous, PathNode node) {
+    boolean isClimbMove(SearchNode node) {
+        SearchNode previous = node.previous;
         if (previous == null || !capabilities.enabled()) return false;
-        if (previous.graphX() == node.graphX()
-                && previous.graphZ() == node.graphZ()
-                && previous.graphY() != node.graphY()
-                && (at(previous) || at(node))) {
-            return true;
-        }
-        if (previous.graphY() == node.graphY()
-                && (anchored(previous) || anchored(node))) {
-            return true;
-        }
-        return node.graphY() <= previous.graphY()
-                && Math.abs(node.graphX() - previous.graphX()) <= 1
-                && Math.abs(node.graphZ() - previous.graphZ()) <= 1
-                && anchored(previous);
-    }
-
-    private boolean at(PathNode node) {
-        return climbableAt(node.graphX(), node.graphY(), node.graphZ());
-    }
-
-    private boolean anchored(PathNode node) {
-        return climbableAt(node.graphX(), node.graphY(), node.graphZ())
-                || climbableAt(node.graphX(),
-                node.graphY() - 1, node.graphZ());
-    }
-
-    double waypointX(int x, int y, int z, double defaultOffset) {
-        Block block = evaluator.blocks.getBlock(
-                x, y, z, Block.Getter.Condition.TYPE);
-        if (!block.compare(Block.LADDER)) {
-            return x + defaultOffset;
-        }
-        // Leave a small physics margin outside the climb face. Merely
-        // touching the voxel plane is treated as intersecting by swept
-        // Minestom collision on the following vertical tick.
-        double half = anchorOffset(defaultOffset, evaluator.box.width());
-        String facing = block.getProperty("facing");
-        return switch (facing == null ? "north" : facing) {
-            case "west" -> x - half;
-            case "east" -> x + 1 + half;
-            default -> x + defaultOffset;
-        };
-    }
-
-    double waypointZ(int x, int y, int z, double defaultOffset) {
-        Block block = evaluator.blocks.getBlock(
-                x, y, z, Block.Getter.Condition.TYPE);
-        if (!block.compare(Block.LADDER)) {
-            return z + defaultOffset;
-        }
-        double half = anchorOffset(defaultOffset, evaluator.box.depth());
-        String facing = block.getProperty("facing");
-        return switch (facing == null ? "north" : facing) {
-            case "north" -> z - half;
-            case "south" -> z + 1 + half;
-            default -> z + defaultOffset;
-        };
+        if (previous.x == node.x && previous.z == node.z && previous.y != node.y
+                && (onClimbable(previous) || onClimbable(node))) return true;
+        if (previous.y == node.y && (anchoredAt(previous.x, previous.y, previous.z)
+                || anchoredAt(node.x, node.y, node.z))) return true;
+        return node.y <= previous.y && Math.abs(node.x - previous.x) <= 1
+                && Math.abs(node.z - previous.z) <= 1
+                && anchoredAt(previous.x, previous.y, previous.z);
     }
 
     /**

@@ -787,6 +787,23 @@ class AdaptiveNavigationCoordinatorTest {
     }
 
     @Test
+    void exactMeshCapacityAdmitsTheSourceWaypointAndTarget() {
+        var searches = new AtomicInteger();
+        var policy = SharedMeshPolicy.builder().promotionRequests(2).retentionRequests(1)
+                .maximumNodesPerRegion(3).build();
+        var request = request(new TestWorld(), new Pos(1, 1, 1), new Pos(8, 1, 1), SMALL, GROUND);
+        try (var coordinator = new SharedMeshCoordinator((actor, input) -> completedPlan(input, searches),
+                policy, new NavigationMetrics())) {
+            coordinator.request("one", "exit", 1, 0, request).plan().join();
+            coordinator.request("two", "exit", 1, 1, request).plan().join();
+            assertEquals(3, coordinator.stats().retainedNodes());
+            assertEquals(SharedMeshSource.SHARED_TARGET_FIELD,
+                    coordinator.request("three", "exit", 1, 2, request).source());
+            assertEquals(2, searches.get());
+        }
+    }
+
+    @Test
     void movingTargetHistoryIsHardBounded() {
         AtomicInteger searches = new AtomicInteger();
         SharedMeshPolicy config = SharedMeshPolicy.builder()

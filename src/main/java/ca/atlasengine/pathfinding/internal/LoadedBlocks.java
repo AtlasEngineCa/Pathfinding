@@ -2,6 +2,7 @@ package ca.atlasengine.pathfinding.internal;
 
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStop;
+import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import net.minestom.server.coordinate.CoordConversion;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.block.Block;
@@ -38,6 +39,13 @@ public final class LoadedBlocks implements Block.Getter {
     public static Block.Getter view(Block.Getter blocks) {
         return blocks instanceof Instance instance
                 ? new LoadedBlocks(instance) : blocks;
+    }
+
+    /** Terrain outside the dimension is empty, including for clearance and hazard probes. */
+    public static Block.Getter withinBuildHeight(Block.Getter blocks, EntityTraversalState state) {
+        int minY = state.minBuildHeight(), maxY = state.maxBuildHeight();
+        return (x, y, z, condition) -> y < minY || y > maxY
+                ? Block.AIR : blocks.getBlock(x, y, z, condition);
     }
 
     /**

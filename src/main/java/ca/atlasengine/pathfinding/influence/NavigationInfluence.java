@@ -59,6 +59,31 @@ public interface NavigationInfluence {
     }
 
     /**
+     * Returns a search-local view of this influence that may cache immutable
+     * world reads for the duration of a single search. Implementations without
+     * per-search state return {@code this}.
+     */
+    default NavigationInfluence forSearch() {
+        return this;
+    }
+
+    /** Returns {@code influences} with each element replaced by its search-local view. */
+    static List<NavigationInfluence> forSearch(List<NavigationInfluence> influences) {
+        if (influences.isEmpty()) return influences;
+        List<NavigationInfluence> scoped = null;
+        for (int i = 0, n = influences.size(); i < n; i++) {
+            NavigationInfluence original = influences.get(i);
+            NavigationInfluence local = original.forSearch();
+            if (local != original && scoped == null) {
+                scoped = new ArrayList<>(n);
+                for (int j = 0; j < i; j++) scoped.add(influences.get(j));
+            }
+            if (scoped != null) scoped.add(local);
+        }
+        return scoped == null ? influences : scoped;
+    }
+
+    /**
      * Returns {@code influences} with every element that declares a key other
      * than itself replaced by a delegate comparing on that key. The argument
      * is returned untouched when no element declares one, so a list of

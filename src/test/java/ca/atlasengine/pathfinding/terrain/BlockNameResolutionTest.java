@@ -33,7 +33,7 @@ class BlockNameResolutionTest {
                 + "terrain/BlockTraversalData.java");
         String text = Files.readString(source);
         Matcher body = Pattern.compile(
-                "LAND_NEVER_IDS = Set\\.of\\((.*?)\\);", Pattern.DOTALL)
+                "IMPASSABLE_IDS = Set\\.of\\((.*?)\\);", Pattern.DOTALL)
                 .matcher(text);
         assertTrue(body.find(), "the block list moved or was renamed");
 

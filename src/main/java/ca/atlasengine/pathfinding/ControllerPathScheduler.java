@@ -23,10 +23,7 @@ final class ControllerPathScheduler implements AutoCloseable {
         return priority != 0 ? priority : Long.compare(left.sequence, right.sequence);
     });
     private final Map<Object, Task> latest = new HashMap<>();
-    private final ThreadLocal<ArrayDeque<Task>> dispatchQueue =
-            ThreadLocal.withInitial(ArrayDeque::new);
-    private final ThreadLocal<Boolean> dispatching =
-            ThreadLocal.withInitial(() -> false);
+    private final ThreadLocal<ArrayDeque<Task>> dispatchQueue = new ThreadLocal<>();
     private long sequence;
     private int running;
     private boolean closed;
@@ -79,8 +76,11 @@ final class ControllerPathScheduler implements AutoCloseable {
     }
 
     private List<Task> drain() {
+        if (closed || waiting.isEmpty() || running >= options.maximumConcurrentSearches()) {
+            return List.of();
+        }
         List<Task> ready = new ArrayList<>();
-        while (!closed && running < options.maximumConcurrentSearches()
+        while (running < options.maximumConcurrentSearches()
                 && !waiting.isEmpty()) {
             Task task = waiting.pollFirst();
             if (task.isDone() || latest.get(task.key) != task) continue;
@@ -94,25 +94,31 @@ final class ControllerPathScheduler implements AutoCloseable {
     private void dispatch(List<Task> ready) {
         if (ready.isEmpty()) return;
         ArrayDeque<Task> queue = dispatchQueue.get();
-        queue.addAll(ready);
-        if (dispatching.get()) return;
-        dispatching.set(true);
+        if (queue != null) {
+            queue.addAll(ready);
+            return;
+        }
+        queue = new ArrayDeque<>(ready);
+        dispatchQueue.set(queue);
         try {
             Task task;
             while ((task = queue.pollFirst()) != null) {
                 Task current = task;
                 CompletableFuture<PathResult> delegate =
-                        service.submitLatest(current.key, current.request);
+                        service.submitIfCurrent(current.key, current.request,
+                                () -> isCurrent(current));
                 current.delegate = delegate;
                 delegate.whenComplete((result, failure) ->
                         finished(current, result, failure));
                 if (current.isCancelled()) delegate.cancel(true);
             }
         } finally {
-            queue.clear();
             dispatchQueue.remove();
-            dispatching.remove();
         }
+    }
+
+    private synchronized boolean isCurrent(Task task) {
+        return latest.get(task.key) == task;
     }
 
     private void finished(

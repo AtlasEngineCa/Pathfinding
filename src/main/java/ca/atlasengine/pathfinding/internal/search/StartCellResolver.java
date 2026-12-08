@@ -1,5 +1,6 @@
 package ca.atlasengine.pathfinding.internal.search;
 
+import ca.atlasengine.pathfinding.internal.Footprint;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
@@ -36,39 +37,35 @@ final class StartCellResolver {
     }
 
     SearchNode resolve() {
-        int x = startPosition.blockX();
-        int z = startPosition.blockZ();
-        int y = supportedY(x, z);
-        if (standable(x, y, z)) return evaluator.accepted(x, y, z);
+        int y = supportedY(startPosition.blockX(), startPosition.blockZ());
+        Point anchor = Footprint.graphPosition(startPosition, box);
+        SearchNode origin = evaluator.node(anchor.blockX(), y, anchor.blockZ());
+        if (standable(origin)) return evaluator.accepted(origin);
 
         // The nominal column can be blocked while a corner of the box rests on
         // something legal, which is the ordinary case for a wide entity on a
         // ledge or in a doorway.
         for (int[] corner : footprintCorners()) {
-            if (standable(corner[0], y, corner[1])) {
-                return evaluator.accepted(corner[0], y, corner[1]);
-            }
+            SearchNode candidate = evaluator.node(corner[0], y, corner[1]);
+            if (standable(candidate)) return evaluator.accepted(candidate);
         }
         // Retain the nominal node so callers always receive a usable origin.
-        return evaluator.accepted(x, y, z);
+        return evaluator.accepted(origin);
     }
 
     /** The Y the entity is actually supported at, by whichever rule applies. */
     private int supportedY(int x, int z) {
         int y = startPosition.blockY();
-        Block current = blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
-
-        // Standing on a fluid surface: rise to the top of the fluid column.
-        if (entityState.canStandOn(current)) {
-            while (entityState.canStandOn(blocks.getBlock(
-                    x, y, z, Block.Getter.Condition.TYPE))) y++;
-            return y - 1;
-        }
-        // Swimming: rise to the surface rather than route from the seabed.
-        if (evaluator.profile.canFloat() && entityState.inWater()) {
-            while (GroundNodeEvaluator.isWater(blocks.getBlock(
-                    x, y, z, Block.Getter.Condition.TYPE))) y++;
-            return y - 1;
+        if (y >= entityState.minBuildHeight() && y <= entityState.maxBuildHeight()) {
+            Block current = blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
+            boolean standOnFluid = entityState.canStandOn(current);
+            if (standOnFluid || evaluator.profile.canFloat() && entityState.inWater()) {
+                while (standOnFluid ? entityState.canStandOn(current) : GroundNodeEvaluator.isWater(current)) {
+                    if (y == entityState.maxBuildHeight() || evaluator.interrupted()) return y;
+                    current = blocks.getBlock(x, ++y, z, Block.Getter.Condition.TYPE);
+                }
+                return y - 1;
+            }
         }
         // On the ground: the half-block bias picks the cell the feet are in
         // rather than the one the origin rounds to.
@@ -81,8 +78,8 @@ final class StartCellResolver {
     /** Mid-air: fall to the first cell that would stop the entity. */
     private int firstSupportBelow(int x, int z) {
         int y = startPosition.blockY();
-        int cursorY = (int) Math.floor(startPosition.y() + 1);
-        while (cursorY > entityState.minBuildHeight()) {
+        int cursorY = Math.min((int) Math.floor(startPosition.y() + 1), entityState.maxBuildHeight() + 1);
+        while (cursorY > entityState.minBuildHeight() && !evaluator.interrupted()) {
             y = cursorY;
             cursorY--;
             Block below = blocks.getBlock(
@@ -113,8 +110,8 @@ final class StartCellResolver {
      * let a search set out from mid-air and return a route the follower cannot
      * begin walking.
      */
-    private boolean standable(int x, int y, int z) {
-        TerrainType type = evaluator.type(x, y, z);
+    private boolean standable(SearchNode node) {
+        TerrainType type = evaluator.type(node);
         return type != TerrainType.OPEN && evaluator.profile.malus(type) >= 0;
     }
 }

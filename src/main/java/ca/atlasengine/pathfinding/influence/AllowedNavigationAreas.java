@@ -12,6 +12,8 @@ import java.util.Objects;
  * Overlapping boxes can describe corridors, roads, rooms, and junctions.
  */
 public final class AllowedNavigationAreas implements NavigationInfluence {
+    private static final InfluenceResult OUTSIDE =
+            InfluenceResult.forbidden("outside_allowed_navigation_areas");
     private final List<NavigationArea> areas;
 
     public AllowedNavigationAreas(List<NavigationArea> areas) {
@@ -37,7 +39,7 @@ public final class AllowedNavigationAreas implements NavigationInfluence {
         for (NavigationArea area : areas) {
             if (area.contains(point, box)) return InfluenceResult.NONE;
         }
-        return InfluenceResult.forbidden("outside_allowed_navigation_areas");
+        return OUTSIDE;
     }
 
     @Override

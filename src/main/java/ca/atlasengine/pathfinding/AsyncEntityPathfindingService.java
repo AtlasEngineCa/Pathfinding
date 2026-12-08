@@ -6,17 +6,19 @@ import ca.atlasengine.pathfinding.search.CancellationSource;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
+import net.minestom.server.coordinate.Point;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * Bounded asynchronous execution for all baseline navigation modes.
@@ -67,7 +69,7 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
                 0L,
                 TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(queueCapacity),
-                namedFactory(),
+                Thread.ofPlatform().daemon(true).name("minestom-entity-pathfinding-", 1).factory(),
                 new ThreadPoolExecutor.AbortPolicy()
         );
         this.executor = pool;
@@ -100,7 +102,7 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
     }
 
     public CompletableFuture<PathResult> submit(NavigationRequest request) {
-        return submitInternal(null, request);
+        return submitInternal(null, request, null, null);
     }
 
     /**
@@ -110,16 +112,39 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
     public CompletableFuture<PathResult> submitLatest(Object key,
                                                       NavigationRequest request) {
         if (key == null) throw new IllegalArgumentException("key cannot be null");
-        return submitInternal(key, request);
+        return submitInternal(key, request, null, null);
     }
 
-    private CompletableFuture<PathResult> submitInternal(Object key,
-                                                         NavigationRequest request) {
+    /** Searches a snapshot of the supplied destinations with one shared work budget. */
+    public CompletableFuture<PathResult> submitToAny(
+            NavigationRequest request, List<? extends Point> destinations) {
+        return submitInternal(null, request, snapshot(destinations), null);
+    }
+
+    /** Replaces the pending search for the key with a multi-destination search. */
+    public CompletableFuture<PathResult> submitLatestToAny(
+            Object key, NavigationRequest request, List<? extends Point> destinations) {
+        if (key == null) throw new IllegalArgumentException("key cannot be null");
+        return submitInternal(key, request, snapshot(destinations), null);
+    }
+
+    private static List<? extends Point> snapshot(List<? extends Point> destinations) {
+        return destinations == null ? List.of() : new ArrayList<>(destinations);
+    }
+
+    CompletableFuture<PathResult> submitIfCurrent(
+            Object key, NavigationRequest request, BooleanSupplier current) {
+        return submitInternal(key, request, null, current);
+    }
+
+    private CompletableFuture<PathResult> submitInternal(
+            Object key, NavigationRequest request, List<? extends Point> destinations,
+            BooleanSupplier current) {
         if (request == null) throw new IllegalArgumentException("request cannot be null");
 
+        List<? extends Point> targets = destinations == null ? List.of(request.target()) : destinations;
         PathTask task = new PathTask(new CancellationSource(), metrics);
         metrics.searchSubmitted();
-        tasks.add(task);
 
         Runnable command = () -> {
             if (task.isCancelled()) {
@@ -128,8 +153,8 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
             }
             metrics.searchStarted(System.nanoTime() - task.submittedNanos);
             try {
-                PathResult result = pathfinding.findPath(
-                        request,
+                PathResult result = pathfinding.findPathToAny(
+                        request, targets,
                         new SearchControl(task.source.token(), Long.MAX_VALUE));
                 if (task.settle()) {
                     metrics.searchCompleted(
@@ -147,6 +172,7 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
         };
         task.command = command;
         task.cancellationAction = () -> removeQueued(key, task);
+        tasks.add(task);
 
         if (key == null) {
             execute(key, task, command);
@@ -154,14 +180,22 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
             // Publish and enqueue atomically with respect to other same-key
             // submissions. Otherwise a newer call can cancel this task after
             // publication but before its command exists in the queue.
+            PathTask previous;
+            boolean superseded;
             synchronized (latest) {
-                PathTask previous = latest.put(key, task);
-                if (previous != null) {
-                    previous.superseded = true;
-                    previous.cancel(true);
+                // A newer controller intent may have dispatched first, including
+                // from a synchronous cancellation callback. Check at publication.
+                if (current != null && !current.getAsBoolean()) {
+                    finish(key, task);
+                    task.cancel(false);
+                    return task;
                 }
+                previous = latest.put(key, task);
+                superseded = previous != null && previous.claimCancellation(true);
                 execute(key, task, command);
             }
+            // CompletableFuture may run arbitrary caller code inline on publication.
+            if (superseded) previous.publishCancellation(false);
         }
         return task;
     }
@@ -186,6 +220,8 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
     }
 
     private void finish(Object key, PathTask task) {
+        task.command = null;
+        task.cancellationAction = null;
         tasks.remove(task);
         if (key != null) latest.remove(key, task);
     }
@@ -209,6 +245,8 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
 
     @Override
     public void close() {
+        // A cancellation callback may submit more work synchronously.
+        executor.shutdown();
         tasks.forEach(task -> task.cancel(true));
         latest.clear();
         executor.shutdownNow();
@@ -223,25 +261,13 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
         }
     }
 
-    private static ThreadFactory namedFactory() {
-        AtomicInteger sequence = new AtomicInteger();
-        return runnable -> {
-            Thread thread = new Thread(
-                    runnable,
-                    "minestom-entity-pathfinding-" + sequence.incrementAndGet());
-            thread.setDaemon(true);
-            return thread;
-        };
-    }
-
     private static final class PathTask extends CompletableFuture<PathResult> {
         private final CancellationSource source;
         private final NavigationMetrics metrics;
         private final long submittedNanos = System.nanoTime();
         private final AtomicBoolean settled = new AtomicBoolean();
         private volatile Runnable command;
-        private volatile Runnable cancellationAction = () -> { };
-        private volatile boolean superseded;
+        private volatile Runnable cancellationAction;
 
         private PathTask(CancellationSource source, NavigationMetrics metrics) {
             this.source = source;
@@ -260,13 +286,22 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            source.cancel();
+            if (!claimCancellation(false)) return false;
+            return publishCancellation(mayInterruptIfRunning);
+        }
+
+        private boolean claimCancellation(boolean superseded) {
             if (!settle()) return false;
+            source.cancel();
             if (superseded) metrics.searchSuperseded();
             else metrics.searchCancelled();
-            super.cancel(mayInterruptIfRunning);
-            cancellationAction.run();
+            Runnable evict = cancellationAction;
+            if (evict != null) evict.run();
             return true;
+        }
+
+        private boolean publishCancellation(boolean mayInterruptIfRunning) {
+            return super.cancel(mayInterruptIfRunning);
         }
     }
 }

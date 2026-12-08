@@ -254,7 +254,8 @@ class PlatformJumpTest {
                                 + jumped));
         assertTrue(jumped.found(), jumped::toString);
         // The last fully supported anchor is x=1; x=2 already overhangs.
-        assertEquals(1, jumped.nodes().getFirst().graphX());
+        assertEquals(0, jumped.nodes().getFirst().graphX());
+        assertEquals(1, jumped.nodes().get(jumped.nodes().indexOf(landing) - 1).graphX());
         assertEquals(6, landing.graphX(),
                 "distance is measured between graph anchors, not gap cells");
         assertEquals(PathStatus.PARTIAL, tooShort.status());

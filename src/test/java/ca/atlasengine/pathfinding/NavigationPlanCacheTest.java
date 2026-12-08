@@ -50,6 +50,16 @@ class NavigationPlanCacheTest {
     }
 
     @Test
+    void lateReadOrWriteForAnOldRevisionPreservesNewerPlan() {
+        var cache = new NavigationPlanCache<String>(1);
+        var current = simplePlan();
+        cache.put("patrol", 12, current);
+        cache.put("patrol", 11, simplePlan());
+        assertTrue(cache.get("patrol", 11).isEmpty());
+        assertSame(current, cache.get("patrol", 12).orElseThrow());
+    }
+
+    @Test
     void cacheEvictsLeastRecentlyUsedPlan() {
         NavigationPlanCache<String> cache = new NavigationPlanCache<>(2);
         NavigationPlan plan = simplePlan();

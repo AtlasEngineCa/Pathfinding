@@ -3,7 +3,6 @@ package ca.atlasengine.pathfinding;
 import ca.atlasengine.pathfinding.adaptive.SharedMeshNavigation;
 import ca.atlasengine.pathfinding.adaptive.SharedMeshOptions;
 import ca.atlasengine.pathfinding.event.NavigationEvent;
-import ca.atlasengine.pathfinding.event.NavigationEventSink;
 import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
 import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
@@ -119,6 +118,7 @@ public final class NavigationSystem implements AutoCloseable {
     public final class ControllerBuilder {
         private final Entity entity;
         private NavigationProfile profile;
+        private int reachRange;
         private double movementPerTick = NavigationSystem.this.movementPerTick;
         private MovementExecutionMode executionMode =
                 MovementExecutionMode.PHYSICS_VELOCITY;
@@ -137,6 +137,13 @@ public final class NavigationSystem implements AutoCloseable {
         public ControllerBuilder profile(NavigationProfile value) {
             if (value == null) throw new IllegalArgumentException("profile");
             profile = value;
+            return this;
+        }
+
+        /** Manhattan distance in blocks the search may leave to its target. Defaults to zero. */
+        public ControllerBuilder reachRange(int blocks) {
+            if (blocks < 0) throw new IllegalArgumentException("reachRange");
+            reachRange = blocks;
             return this;
         }
 
@@ -168,7 +175,7 @@ public final class NavigationSystem implements AutoCloseable {
             boolean builtin = profile == null;
             return track(new EntityNavigationController(entity, metrics,
                     builtin ? BuiltinNavigationProfiles.forEntity(entity) : profile,
-                    movementPerTick, builtin, executionMode,
+                    movementPerTick, builtin, executionMode, reachRange,
                     startNodeRandom != null ? startNodeRandom
                             : NavigationRequestFactory.entityRandomOrNull(entity),
                     controllerScheduler::submitLatest, controllerOptions));
@@ -177,6 +184,18 @@ public final class NavigationSystem implements AutoCloseable {
 
     public CompletableFuture<PathResult> submit(NavigationRequest request) {
         return service.submit(request);
+    }
+
+    /** Computes a path to any supplied destination with one shared visit budget. */
+    public CompletableFuture<PathResult> submitToAny(
+            NavigationRequest request, List<? extends Point> destinations) {
+        return service.submitToAny(request, destinations);
+    }
+
+    /** Supersedes the previous search for this key, including single-target searches. */
+    public CompletableFuture<PathResult> submitLatestToAny(
+            Object key, NavigationRequest request, List<? extends Point> destinations) {
+        return service.submitLatestToAny(key, request, destinations);
     }
 
     /** Computes an immutable plan that can be cached or fed to a follower. */
@@ -267,11 +286,10 @@ public final class NavigationSystem implements AutoCloseable {
      * Replans any route this system owns in {@code instance} that the
      * changed block may cross.
      *
-     * <p>A controller decides for itself whether the block is near enough to
-     * the stretch it has left to walk, so calling this for every block change
-     * is cheap and safe. It may be called from any thread: affected
-     * controllers replan on their next {@link
-     * EntityNavigationController#tick()}, on the thread that ticks them.</p>
+     * <p>Call from any thread after the edit. Controllers check the remaining
+     * route and the range of any pending or partial search. Each affected
+     * controller coalesces notifications until its next
+     * {@link EntityNavigationController#tick()}.</p>
      */
     public void notifyBlockChanged(Instance instance, Point changedBlock) {
         if (instance == null || changedBlock == null) return;
@@ -304,7 +322,7 @@ public final class NavigationSystem implements AutoCloseable {
     }
 
     /**
-     * Everything this system was configured with, in one value.
+     * Effective worker and controller scheduling limits.
      *
      * <p>Reading configuration back one getter at a time made the settings
      * look unrelated and let {@code queueCapacity} and {@code parallelism}

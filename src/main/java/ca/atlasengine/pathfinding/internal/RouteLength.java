@@ -21,11 +21,21 @@ public final class RouteLength {
      * {@code fromIndex} onward.
      */
     public static double from(Point start, List<PathNode> nodes, int fromIndex) {
+        return accumulate(start, nodes, fromIndex, Double.POSITIVE_INFINITY);
+    }
+
+    /** Stops as soon as the walked distance passes the threshold. */
+    public static boolean exceeds(Point start, List<PathNode> nodes, int fromIndex, double threshold) {
+        return accumulate(start, nodes, fromIndex, threshold) > threshold;
+    }
+
+    private static double accumulate(Point start, List<PathNode> nodes, int fromIndex, double threshold) {
         double length = 0;
         Point cursor = start;
         for (int index = fromIndex; index < nodes.size(); index++) {
             Point next = nodes.get(index).asVec();
             length += cursor.distance(next);
+            if (length > threshold) break;
             cursor = next;
         }
         return length;

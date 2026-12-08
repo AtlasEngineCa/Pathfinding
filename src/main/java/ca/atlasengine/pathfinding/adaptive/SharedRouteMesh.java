@@ -21,12 +21,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class SharedRouteMesh<K> {
     private final long worldRevision;
     private final Map<K, List<Edge<K>>> incoming;
-    private final Map<K, List<Edge<K>>> outgoing;
 
     private SharedRouteMesh(Builder<K> builder) {
         worldRevision = builder.worldRevision;
         incoming = copy(builder.incoming);
-        outgoing = copy(builder.outgoing);
     }
 
     public static <K> Builder<K> builder(long worldRevision) {
@@ -38,14 +36,14 @@ public final class SharedRouteMesh<K> {
     }
 
     public int nodeCount() {
-        return outgoing.size();
+        return incoming.size();
     }
 
     public TargetField<K> routesTo(K target, long currentWorldRevision) {
         if (target == null || currentWorldRevision != worldRevision) {
             throw new IllegalArgumentException("target or world revision");
         }
-        if (!outgoing.containsKey(target)) {
+        if (!incoming.containsKey(target)) {
             throw new IllegalArgumentException("target is not in mesh");
         }
         return new TargetField<>(this, target);
@@ -53,7 +51,7 @@ public final class SharedRouteMesh<K> {
 
     private static <K> Map<K, List<Edge<K>>> copy(
             Map<K, List<Edge<K>>> source) {
-        Map<K, List<Edge<K>>> result = new HashMap<>();
+        Map<K, List<Edge<K>>> result = HashMap.newHashMap(source.size());
         source.forEach((key, value) -> result.put(key, List.copyOf(value)));
         return Map.copyOf(result);
     }
@@ -61,7 +59,6 @@ public final class SharedRouteMesh<K> {
     public static final class Builder<K> {
         private final long worldRevision;
         private final Map<K, List<Edge<K>>> incoming = new HashMap<>();
-        private final Map<K, List<Edge<K>>> outgoing = new HashMap<>();
         private BoundingBox boundingBox;
         private NavigationProfile profile;
 
@@ -72,7 +69,6 @@ public final class SharedRouteMesh<K> {
         public Builder<K> node(K key) {
             if (key == null) throw new IllegalArgumentException("key");
             incoming.computeIfAbsent(key, ignored -> new ArrayList<>());
-            outgoing.computeIfAbsent(key, ignored -> new ArrayList<>());
             return this;
         }
 
@@ -95,13 +91,12 @@ public final class SharedRouteMesh<K> {
             node(from);
             node(to);
             Edge<K> edge = new Edge<>(from, to, plan, cost);
-            outgoing.get(from).add(edge);
             incoming.get(to).add(edge);
             return this;
         }
 
         public SharedRouteMesh<K> build() {
-            if (outgoing.isEmpty()) throw new IllegalStateException("empty mesh");
+            if (incoming.isEmpty()) throw new IllegalStateException("empty mesh");
             return new SharedRouteMesh<>(this);
         }
     }
@@ -124,8 +119,7 @@ public final class SharedRouteMesh<K> {
                 Distance<K> current = open.poll();
                 if (current.cost > mutableDistances.getOrDefault(
                         current.key, Double.POSITIVE_INFINITY)) continue;
-                for (Edge<K> incoming : mesh.incoming.getOrDefault(
-                        current.key, List.of())) {
+                for (Edge<K> incoming : mesh.incoming.get(current.key)) {
                     double candidate = current.cost + incoming.cost;
                     if (candidate >= mutableDistances.getOrDefault(
                             incoming.from, Double.POSITIVE_INFINITY)) continue;
@@ -158,7 +152,7 @@ public final class SharedRouteMesh<K> {
         }
 
         public double costFrom(K source) {
-            return distances.getOrDefault(source, Double.POSITIVE_INFINITY);
+            return source == null ? Double.POSITIVE_INFINITY : distances.getOrDefault(source, Double.POSITIVE_INFINITY);
         }
 
         private SharedNavigationRoute<K> buildRoute(K source) {

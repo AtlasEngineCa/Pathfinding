@@ -1,6 +1,8 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
+import ca.atlasengine.pathfinding.event.NavigationCancelledEvent;
+import net.minestom.server.collision.BoundingBox;
+import net.minestom.server.coordinate.Vec;
 import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathStatus;
@@ -9,10 +11,14 @@ import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.instance.Instance;
+import net.minestom.server.instance.block.Block;
 import net.minestom.testing.Env;
 import net.minestom.testing.EnvTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -62,6 +68,145 @@ class PlanFollowToleranceTest {
 
             assertRefused(controller, ravager, width + MARGIN);
             assertFollowed(controller, ravager, width - MARGIN);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3})
+    void cachedPlanMustMatchTheCurrentCollisionBox(int change, Env env) {
+        var mob = spawn(prepared(env), EntityType.ZOMBIE, HOME);
+        var original = new BoundingBox(0.9999999, 1.8, 0.6);
+        mob.setBoundingBox(original);
+        var plan = driftedPlan(mob, 0);
+        Vec offset = original.relativeStart();
+        var replacement = switch (change) {
+            case 0 -> new BoundingBox(original.width(), original.height(), original.depth(), offset.add(0.5, 0, 0));
+            case 1 -> new BoundingBox(original.width(), original.height(), original.depth(), offset.add(0, 0.5, 0));
+            case 2 -> new BoundingBox(original.width(), original.height(), original.depth(), offset.add(0, 0, 0.5));
+            default -> new BoundingBox(1.0, original.height(), original.depth());
+        };
+        try (var service = new AsyncEntityPathfindingService(1, 8);
+             var controller = controller(mob, service)) {
+            mob.setBoundingBox(replacement);
+            assertThrows(IllegalArgumentException.class, () -> controller.follow(plan));
+            assertEquals(NavigationState.IDLE, controller.state());
+            mob.setBoundingBox(new BoundingBox(original.relativeStart(), original.relativeEnd()));
+            controller.follow(plan);
+            assertEquals(NavigationState.FOLLOWING, controller.state());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void growthDiscardsNarrowRouteAndTakesTheWideDoor(boolean pending, Env env) throws InterruptedException {
+        var gate = new PursuitHarness.SearchGate();
+        Instance instance = PursuitHarness.loadedGatedFlatInstance(env, gate);
+        buildTwoDoorways(instance);
+        var mob = spawn(instance, EntityType.ZOMBIE, new Pos(1, 40, 1));
+        try (var system = NavigationSystem.builder().parallelism(1).build();
+             var controller = system.controller(mob)) {
+            Pos goal = new Pos(11, 40, 1);
+            controller.moveTo(goal);
+            if (!pending) {
+                gate.land(system);
+                controller.tick();
+                assertTrue(controller.nodes().stream().anyMatch(n -> n.graphX() == 5 && n.graphZ() == 0));
+            }
+            int generation = controller.generation();
+            mob.setBoundingBox(1.8, 1.95, 1.8);
+            controller.tick();
+            assertTrue(controller.nodes().isEmpty(), "retained route for the smaller body");
+            assertTrue(controller.generation() > generation, "no replacement search for the larger body");
+            gate.openPermanently();
+            boolean usedWideDoor = false;
+            for (int tick = 0; tick < 600 && !controller.state().terminal(); tick++) {
+                controller.tick();
+                env.tick();
+                if (controller.state() == NavigationState.COMPUTING) Thread.sleep(1);
+                if (Math.abs(mob.getPosition().x() - 5.5) < 0.5 && mob.getPosition().z() >= 4.8) {
+                    usedWideDoor = true;
+                }
+            }
+            assertEquals(NavigationState.COMPLETED, controller.state());
+            assertTrue(usedWideDoor, mob.getPosition()::toString);
+        } finally {
+            gate.openPermanently();
+            mob.remove();
+        }
+    }
+
+    private static void buildTwoDoorways(Instance instance) {
+        for (int z = -20; z <= 20; z++) {
+            if (z >= 4 && z <= 6) continue;
+            for (int y = z == 0 ? 42 : 40; y <= 45; y++) instance.setBlock(5, y, z, Block.STONE);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pursuitReplansForHeightChangeWithStationaryTarget(boolean pending, Env env) throws InterruptedException {
+        var gate = new PursuitHarness.SearchGate();
+        Instance instance = PursuitHarness.loadedGatedFlatInstance(env, gate);
+        buildTwoDoorways(instance);
+        var actor = spawn(instance, EntityType.ZOMBIE, HOME);
+        var target = spawn(instance, EntityType.ARMOR_STAND, HOME.add(11, 0, 0));
+        try (var system = NavigationSystem.builder().parallelism(1).build();
+             var pursuit = system.sharedMesh().pursue(actor, target, 1, 0)) {
+            var cancellations = new ArrayList<NavigationCancelledEvent>();
+            system.eventNode().addListener(NavigationCancelledEvent.class, cancellations::add);
+            if (!pending) {
+                gate.land(system);
+                pursuit.tick(1, 1);
+                assertTrue(pursuit.nodes().stream().anyMatch(n -> n.graphX() == 5 && n.graphZ() == 0));
+            }
+            actor.setBoundingBox(actor.getBoundingBox().width(), 2.8, actor.getBoundingBox().depth());
+            pursuit.tick(1, 2);
+            assertTrue(pursuit.nodes().isEmpty());
+            gate.openPermanently();
+            for (int tick = 3; tick < 700 && pursuit.state() != NavigationState.COMPLETED; tick++) {
+                pursuit.tick(1, tick);
+                env.tick();
+                if (pursuit.nodes().isEmpty()) Thread.sleep(1);
+            }
+            assertEquals(NavigationState.COMPLETED, pursuit.state());
+            assertTrue(cancellations.isEmpty(), "resizing keeps the pursuit active");
+            assertTrue(pursuit.nodes().stream().anyMatch(n -> n.graphX() == 5 && n.graphZ() >= 4));
+        } finally {
+            gate.openPermanently();
+            actor.remove();
+            target.remove();
+        }
+    }
+
+    @Test
+    void shrinkingRetriesAnExhaustedRouteWithoutANewDestination(Env env) throws InterruptedException {
+        Instance instance = prepared(env);
+        for (int x = -2; x <= 5; x++) {
+            for (int z = -2; z <= 2; z++) {
+                if (x != -2 && x != 5 && Math.abs(z) != 2 || x == 5 && z == 0) continue;
+                for (int y = 40; y <= 45; y++) instance.setBlock(x, y, z, Block.STONE);
+            }
+        }
+        var mob = spawn(instance, EntityType.ZOMBIE, HOME);
+        mob.setBoundingBox(1.8, 1.8, 1.8);
+        try (var system = NavigationSystem.builder().parallelism(1).build();
+             var controller = system.controller(mob)) {
+            Pos goal = HOME.add(10, 0, 0);
+            controller.moveTo(goal);
+            for (int tick = 0; tick < 600 && !controller.targetUnreachable(); tick++) {
+                controller.tick();
+                env.tick();
+                if (controller.state() == NavigationState.COMPUTING) Thread.sleep(1);
+            }
+            assertTrue(controller.targetUnreachable());
+            mob.setBoundingBox(0.6, 1.8, 0.6);
+            for (int tick = 0; tick < 600 && controller.state() != NavigationState.COMPLETED; tick++) {
+                controller.tick();
+                env.tick();
+                if (controller.state() == NavigationState.COMPUTING) Thread.sleep(1);
+            }
+            assertEquals(NavigationState.COMPLETED, controller.state());
+            assertTrue(mob.getPosition().distance(goal) < 1);
         }
     }
 

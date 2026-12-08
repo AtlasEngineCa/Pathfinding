@@ -43,20 +43,29 @@ final class ClearanceProbe {
      * state the follower will leave it in.
      */
     boolean occupied(Point position, BoundingBox testedBox) {
-        var iterator = testedBox.getBlocks(position);
+        double px = position.x();
+        double py = position.y();
+        double pz = position.z();
+        int minX = (int) Math.floor(testedBox.minX() + px);
+        int minY = (int) Math.floor(testedBox.minY() + py);
+        int minZ = (int) Math.floor(testedBox.minZ() + pz);
+        int maxX = (int) Math.floor(testedBox.maxX() + px);
+        int maxY = (int) Math.floor(testedBox.maxY() + py);
+        int maxZ = (int) Math.floor(testedBox.maxZ() + pz);
         int scanned = 0;
-        while (iterator.hasNext()) {
-            if (evaluator.control.interruptible() && (scanned++ & 63) == 0
-                    && evaluator.interrupted()) return true;
-            var mutable = iterator.next();
-            int blockX = mutable.blockX();
-            int blockY = mutable.blockY();
-            int blockZ = mutable.blockZ();
-            Block block = collisionBlocks.getBlock(
-                    blockX, blockY, blockZ, Block.Getter.Condition.TYPE);
-            if (block.collisionShape().intersectBox(
-                    position.sub(blockX, blockY, blockZ), testedBox)) {
-                return true;
+        for (int blockX = minX; blockX <= maxX; blockX++) {
+            for (int blockY = minY; blockY <= maxY; blockY++) {
+                for (int blockZ = minZ; blockZ <= maxZ; blockZ++) {
+                    if (evaluator.control.interruptible() && (scanned++ & 63) == 0
+                            && evaluator.interrupted()) return true;
+                    Block block = collisionBlocks.getBlock(
+                            blockX, blockY, blockZ, Block.Getter.Condition.TYPE);
+                    if (block.air()) continue;
+                    if (block.collisionShape().intersectBox(
+                            position.sub(blockX, blockY, blockZ), testedBox)) {
+                        return true;
+                    }
+                }
             }
         }
         return false;
@@ -96,38 +105,72 @@ final class ClearanceProbe {
      */
     boolean swungPanelBlocks(SearchNode from, SearchNode to) {
         if (!opensBlocks || from == to) return false;
+        if (from.y == to.y && !from.hasOpenable && !to.hasOpenable
+                && from.classifiedType != null && to.classifiedType != null
+                && Math.abs(from.x - to.x) + Math.abs(from.z - to.z) == 1
+                && evaluator.floorLevel(from) == from.y
+                && evaluator.floorLevel(to) == to.y) {
+            return false;
+        }
+        return sweepHitsPanel(from, to) && !sweepHitsPanel(from, from);
+    }
+
+    boolean swungPanelBlocks(SearchNode from, SearchNode to,
+                             SearchNode sideA, SearchNode sideB) {
+        if (!opensBlocks || from == to) return false;
+        if (from.y == to.y && !from.hasOpenable && !to.hasOpenable
+                && !sideA.hasOpenable && !sideB.hasOpenable
+                && from.classifiedType != null && to.classifiedType != null
+                && sideA.classifiedType != null && sideB.classifiedType != null
+                && sideA.y == from.y && sideB.y == from.y
+                && evaluator.floorLevel(from) == from.y
+                && evaluator.floorLevel(to) == to.y) {
+            return false;
+        }
         return sweepHitsPanel(from, to) && !sweepHitsPanel(from, from);
     }
 
     private boolean sweepHitsPanel(SearchNode from, SearchNode to) {
         double halfWidth = box.width() / 2;
         double halfDepth = box.depth() / 2;
-        double centerX = Footprint.width(box) * 0.5;
-        double centerZ = Footprint.depth(box) * 0.5;
+        double centerX = evaluator.width * 0.5;
+        double centerZ = evaluator.depth * 0.5;
         double minX = Math.min(from.x, to.x) + centerX - halfWidth;
         double maxX = Math.max(from.x, to.x) + centerX + halfWidth;
         double minZ = Math.min(from.z, to.z) + centerZ - halfDepth;
         double maxZ = Math.max(from.z, to.z) + centerZ + halfDepth;
-        double fromFloor = evaluator.floorLevel(from.x, from.y, from.z);
-        double toFloor = evaluator.floorLevel(to.x, to.y, to.z);
+        double fromFloor = evaluator.floorLevel(from);
+        double toFloor = evaluator.floorLevel(to);
         double minY = Math.min(fromFloor, toFloor);
         double maxY = Math.max(fromFloor, toFloor) + box.height();
-        Point position = new Vec(
-                (minX + maxX) / 2, minY, (minZ + maxZ) / 2);
-        BoundingBox swept = new BoundingBox(
-                maxX - minX, maxY - minY, maxZ - minZ);
-        var iterator = swept.getBlocks(position);
-        while (iterator.hasNext()) {
-            var mutable = iterator.next();
-            int blockX = mutable.blockX();
-            int blockY = mutable.blockY();
-            int blockZ = mutable.blockZ();
-            Block block = blocks.getBlock(
-                    blockX, blockY, blockZ, Block.Getter.Condition.TYPE);
-            if (block.air()) continue;
-            if (BlockTraversalData.obstructsWhenOpen(
-                    block, evaluator.profile.blockManipulation(),
-                    position.sub(blockX, blockY, blockZ), swept)) return true;
+        int bMinX = (int) Math.floor(minX);
+        int bMinY = (int) Math.floor(minY);
+        int bMinZ = (int) Math.floor(minZ);
+        int bMaxX = (int) Math.floor(maxX);
+        int bMaxY = (int) Math.floor(maxY);
+        int bMaxZ = (int) Math.floor(maxZ);
+        Point position = null;
+        BoundingBox swept = null;
+        var manipulation = evaluator.profile.blockManipulation();
+        for (int blockX = bMinX; blockX <= bMaxX; blockX++) {
+            for (int blockY = bMinY; blockY <= bMaxY; blockY++) {
+                for (int blockZ = bMinZ; blockZ <= bMaxZ; blockZ++) {
+                    Block block = blocks.getBlock(
+                            blockX, blockY, blockZ, Block.Getter.Condition.TYPE);
+                    if (block.air()) continue;
+                    if (!manipulation.manipulates(BlockTraversalData.openableFamily(block))) {
+                        continue;
+                    }
+                    if (position == null) {
+                        position = new Vec((minX + maxX) / 2, minY, (minZ + maxZ) / 2);
+                        swept = new BoundingBox(maxX - minX, maxY - minY, maxZ - minZ);
+                    }
+                    if (BlockTraversalData.afterOpening(block, manipulation).collisionShape()
+                            .intersectBox(position.sub(blockX, blockY, blockZ), swept)) {
+                        return true;
+                    }
+                }
+            }
         }
         return false;
     }

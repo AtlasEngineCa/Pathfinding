@@ -13,12 +13,16 @@ import net.minestom.server.instance.block.Block;
 import net.minestom.testing.Env;
 import net.minestom.testing.EnvTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -79,6 +83,51 @@ class ModularControllerE2ETest {
                     () -> "swim follower wandered: traveled="
                             + traveled(cod.positions) + ", path="
                             + pathLength(controller.nodes()));
+        }
+    }
+
+    static Stream<Arguments> confinedSwimmers() {
+        return Stream.of(0.4, 1.0, 1.9, 2.8).flatMap(height -> Stream.of(false, true)
+                .flatMap(westbound -> Stream.of(EntityType.COD, EntityType.DOLPHIN)
+                        .map(type -> Arguments.of(height, westbound, type))));
+    }
+
+    @ParameterizedTest(name = "{2}, height {0}, westbound={1}")
+    @MethodSource("confinedSwimmers")
+    void swimmerClearsAConfinedSurfacePassage(double height, boolean westbound, EntityType type, Env env) {
+        double width = height > 2 ? 1.8 : 0.6;
+        Instance instance = prepared(env);
+        int lane = (int) width + 1;
+        int ceiling = 43 + (int) height;
+        List<Pos> solids = new ArrayList<>();
+        for (int x = -2; x <= 10; x++) {
+            for (int z = 0; z < lane; z++) {
+                for (int y = 40; y <= ceiling; y++) {
+                    boolean solid = y == ceiling || (x == 4 && y < 42);
+                    Block medium = type == EntityType.DOLPHIN && y > 42 ? Block.AIR : Block.WATER;
+                    instance.setBlock(x, y, z, solid ? Block.STONE : medium);
+                    if (solid) solids.add(new Pos(x, y, z));
+                }
+            }
+        }
+        double center = lane * 0.5;
+        Pos start = new Pos((westbound ? 8 : 0) + center, 40, center);
+        Pos goal = new Pos((westbound ? 0 : 8) + center, 40, center);
+        try (var service = new AsyncEntityPathfindingService(1, 8)) {
+            var mob = spawn(instance, type, start);
+            mob.setBoundingBox(width, height, width);
+            try (var controller = TestWorlds.builtinController(mob, service, 0.18)) {
+                mob.controller = controller;
+                controller.moveTo(goal);
+                runUntilFinished(env, controller, 1_200);
+                assertEquals(NavigationState.COMPLETED, controller.state(), mob.getPosition()::toString);
+                assertTrue(mob.positions.stream().anyMatch(p -> p.y() >= 42 - 1e-5));
+                assertTrue(mob.getPosition().distance(goal) <= 1.0, mob.getPosition()::toString);
+                if (height >= 1 && type == EntityType.DOLPHIN) {
+                    assertTrue(controller.nodes().stream().anyMatch(n -> n.movement() == PathNode.Movement.BREACH));
+                }
+                assertTrajectoryAvoids(mob, solids);
+            }
         }
     }
 

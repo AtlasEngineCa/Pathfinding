@@ -6,6 +6,10 @@ import ca.atlasengine.pathfinding.event.NavigationEvent;
 import ca.atlasengine.pathfinding.event.PathComputedEvent;
 import ca.atlasengine.pathfinding.event.RouteReplanEvent;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
+import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.search.NavigationRequest;
+import net.minestom.server.coordinate.Vec;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
@@ -33,6 +37,60 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 @EnvTest
 class NavigationEventTest {
+    @Test
+    void stopCancelsPendingWorkAndTheControllerCanStartAgain(Env env) {
+        Instance instance = TestWorlds.loadedFlat(env, 1);
+        EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
+        try (var navigation = NavigationSystem.create()) {
+            var cancelled = new ArrayList<NavigationCancelledEvent>();
+            navigation.eventNode().addListener(NavigationCancelledEvent.class, cancelled::add);
+            var controller = navigation.controller(mob);
+            controller.moveTo(new Pos(12.5, 40, 0.5));
+            controller.stop();
+            controller.stop();
+            controller.recomputePath();
+            mob.setVelocity(new Vec(1, 0, 0));
+            controller.tick();
+            assertEquals(1, cancelled.size());
+            assertEquals(NavigationState.CANCELLED, controller.state());
+            assertTrue(controller.nodes().isEmpty());
+            assertEquals(1, mob.getVelocity().x(), "stopped controller releases movement");
+
+            controller.moveTo(new Pos(3.5, 40, 0.5));
+            TestWorlds.tickUntil(env, controller, () -> controller.state() == NavigationState.COMPLETED,
+                    () -> "restart failed: " + controller.state());
+        } finally {
+            mob.remove();
+        }
+    }
+
+    @Test
+    void controllerReachRangeCanEndOnTheNearSideOfAWall(Env env) {
+        Instance instance = TestWorlds.loadedFlat(env, 1);
+        EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
+        for (int y = 40; y < 44; y++) instance.setBlock(4, y, 0, Block.STONE);
+        var profile = BuiltinNavigationProfiles.forEntity(mob).withPathToTargetsBelowSurface(true);
+        Pos target = new Pos(4.5, 40, 0.5);
+        try (var navigation = NavigationSystem.create()) {
+            var request = NavigationRequest.builder(instance, mob.getPosition(), target,
+                    mob.getBoundingBox(), profile).build();
+            NavigationPlan exact = navigation.plan(request).join();
+            assertEquals(PathStatus.PARTIAL, exact.status());
+            var controller = navigation.controllerBuilder(mob).profile(profile).reachRange(1).build();
+            controller.follow(exact);
+            assertEquals(exact.stop(), controller.routeStop());
+            controller.stop();
+            controller.moveTo(target);
+            TestWorlds.tickUntil(env, controller, () -> controller.state() == NavigationState.COMPLETED,
+                    () -> "did not reach adjacent cell: " + controller.state());
+            assertEquals(PathStop.REACHED, controller.routeStop());
+            assertEquals(3, controller.nodes().getLast().graphX());
+            assertTrue(mob.getPosition().distance(target) < 2);
+        } finally {
+            mob.remove();
+        }
+    }
+
     @Test
     void eventsReachTheNodeOnTheTickingThread(Env env) {
         Instance instance = TestWorlds.loadedFlat(env, 1);

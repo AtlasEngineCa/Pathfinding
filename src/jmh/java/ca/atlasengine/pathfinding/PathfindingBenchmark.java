@@ -21,11 +21,14 @@ import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 
 import static java.lang.Math.abs;
 
@@ -68,6 +71,13 @@ public class PathfindingBenchmark {
                 state.request, SearchControl.NONE);
         return verify(result, state.world, state.target,
                 state.request.boundingBox(),
+                state.expectedNodes, state.expectedChecksum);
+    }
+
+    @Benchmark
+    public int flyingToAnyOf64(FlyingVolume state) {
+        PathResult result = state.engine.findPathToAny(state.request, state.destinations, SearchControl.NONE);
+        return verify(result, state.world, state.target, state.request.boundingBox(),
                 state.expectedNodes, state.expectedChecksum);
     }
 
@@ -258,9 +268,13 @@ public class PathfindingBenchmark {
 
     @State(Scope.Benchmark)
     public static class FlyingVolume {
+        @Param({"0.6", "1.8", "2.8"})
+        public double extent;
         final World world = new World();
         final EntityPathfinder engine = new EntityPathfinder();
         final Vec target = new Vec(128.5, 0.5, 0.5);
+        final List<Vec> destinations = IntStream.range(0, 64)
+                .mapToObj(i -> target.add(i * 2, 0, 0)).toList();
         NavigationRequest request;
         int expectedNodes;
         int expectedChecksum;
@@ -276,7 +290,7 @@ public class PathfindingBenchmark {
                     MobTraversalProfile.DEFAULT, GroundCapabilities.STANDARD).build();
             request = NavigationRequest.builder(world,
                             new Vec(0.5, 0.5, 0.5), target,
-                            new BoundingBox(0.6, 0.6, 0.6), profile)
+                            new BoundingBox(extent, extent, extent), profile)
                     .maxPathLength(180)
                     .maxVisitedMultiplier(8)
                     .build();

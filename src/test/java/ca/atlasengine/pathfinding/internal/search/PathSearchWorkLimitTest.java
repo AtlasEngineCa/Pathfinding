@@ -1,5 +1,6 @@
 package ca.atlasengine.pathfinding.internal.search;
 
+import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.search.SearchControl;
@@ -61,9 +62,8 @@ class PathSearchWorkLimitTest {
         }
 
         @Override
-        PathResult result(PathStatus status, SearchNode end,
-                          int visited, int examined) {
-            return new PathResult(status, List.of(), visited, examined);
+        PathNode waypoint(SearchNode node, PathNode previous) {
+            return new PathNode(node.x, node.y, node.z, PathNode.Movement.WALK, node.x, node.y, node.z);
         }
     }
 }

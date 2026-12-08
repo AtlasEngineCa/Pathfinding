@@ -1,4 +1,6 @@
-package ca.atlasengine.pathfinding.event;
+package ca.atlasengine.pathfinding;
+
+import ca.atlasengine.pathfinding.event.NavigationEvent;
 
 /**
  * Where a controller announces its events.
@@ -6,7 +8,7 @@ package ca.atlasengine.pathfinding.event;
  * <p>{@link #listening(Class)} is asked before an event is built, so a system
  * nobody listens to allocates nothing on the navigation path.</p>
  */
-public interface NavigationEventSink {
+interface NavigationEventSink {
     /** A sink that announces nothing and is never listening. */
     NavigationEventSink NONE = new NavigationEventSink() {
         @Override

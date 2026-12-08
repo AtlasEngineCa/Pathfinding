@@ -100,7 +100,7 @@ public final class NavigationProfile {
 
     public NavigationProfile withGroundCapabilities(
             GroundCapabilities capabilities) {
-        return toBuilder(mode, mobProfile, capabilities).build();
+        return groundCapabilities == capabilities ? this : toBuilder(mode, mobProfile, capabilities).build();
     }
 
     public NavigationProfile withAvoidSun(boolean value) {

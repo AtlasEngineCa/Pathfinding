@@ -23,7 +23,9 @@ public final class RouteReplanEvent extends EntityNavigationEvent {
         /** A previous request was shed and the backoff has elapsed. */
         SHED_RETRY,
         /** The caller asked for one explicitly. */
-        REQUESTED
+        REQUESTED,
+        /** The entity changed the collision box its route was computed for. */
+        BOUNDING_BOX_CHANGED
     }
 
     private final Reason reason;

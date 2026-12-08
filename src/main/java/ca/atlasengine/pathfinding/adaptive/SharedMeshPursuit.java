@@ -6,6 +6,7 @@ import ca.atlasengine.pathfinding.NavigationPlan;
 import ca.atlasengine.pathfinding.NavigationState;
 import ca.atlasengine.pathfinding.NavigationSystem;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
+import ca.atlasengine.pathfinding.internal.Footprint;
 import ca.atlasengine.pathfinding.internal.SearchLatency;
 import ca.atlasengine.pathfinding.internal.adaptive.TargetCell;
 import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
@@ -18,6 +19,7 @@ import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
+import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.LivingEntity;
@@ -47,8 +49,8 @@ import java.util.concurrent.CompletionException;
  * the route is applied first, and the replacement is submitted afterwards.
  * Replanning is therefore paced by search completion rather than by target
  * movement, which is what keeps a chased mob supplied with routes at any
- * search latency. Only a changed world revision, whose retained topology the
- * search may already have read, abandons work in flight.</p>
+ * search latency. Changes to the world revision or the actor's collision box
+ * supersede work in flight.</p>
  */
 public final class SharedMeshPursuit implements AutoCloseable {
     private final NavigationSystem system;
@@ -59,6 +61,8 @@ public final class SharedMeshPursuit implements AutoCloseable {
     private final NavigationModifiers modifiers;
     private SharedMeshHandle planning;
     private TargetCell requestedTargetCell;
+    private Point requestedDestination;
+    private BoundingBox requestedBox;
     private long worldRevision;
     private long currentTick;
     private long advancedTick = Long.MIN_VALUE;
@@ -117,19 +121,19 @@ public final class SharedMeshPursuit implements AutoCloseable {
             close();
             return;
         }
-        // A landed search is consumed before anything decides to replace it,
-        // so completed work is never discarded on the tick it arrives.
-        if (!consumed && planning.plan().isDone()) applyCompletedPlan();
+        boolean resized = !actor.getBoundingBox().equals(requestedBox);
+        if (resized) following = false;
+        else if (!revisionChanged && !consumed && planning.plan().isDone()) applyCompletedPlan();
         if (revisionChanged) {
             system.sharedMesh().invalidateWorld(
                     actor.getInstance(), worldRevision, currentTick);
-            // The retained collision topology this revision invalidates is the
-            // same topology the current route was planned against, so this
-            // replan starts from the actor rather than from a node on it.
+        }
+        if (revisionChanged || resized) {
+            // The old prefix was checked against different collision geometry.
             controller.suppressNextSplice();
             submit();
         } else {
-            if (!TargetCell.of(EntityTargets.supportedPosition(target))
+            if (!TargetCell.of(Footprint.graphPosition(EntityTargets.supportedPosition(target), actor.getBoundingBox()))
                     .equals(requestedTargetCell)) replanRequested = true;
             if (replanRequested && currentTick >= earliestReplanTick
                     && searchSettledOrAbandoned()) submit();
@@ -205,6 +209,7 @@ public final class SharedMeshPursuit implements AutoCloseable {
         // hands back the actor's own position whenever it cannot carry one.
         Point destination = EntityTargets.supportedPosition(target);
         Point start = controller.planningStart(destination);
+        Point graphTarget = Footprint.graphPosition(destination, actor.getBoundingBox());
         boolean inWater = BlockTraversalData.hasWaterFluid(
                 instance.getBlock(start));
         EntityTraversalState state = new EntityTraversalState(
@@ -213,11 +218,13 @@ public final class SharedMeshPursuit implements AutoCloseable {
                 instance.getCachedDimensionType().minY(),
                 instance.getCachedDimensionType().maxY() - 1, List.of());
         NavigationRequest request = NavigationRequest.builder(
-                        instance, start, destination,
+                        instance, start, graphTarget,
                         actor.getBoundingBox(), profile)
                 .maxPathLength(range).nodeSearchRange(range)
                 .influences(influences).entityState(state).build();
-        requestedTargetCell = TargetCell.of(destination);
+        requestedBox = request.boundingBox();
+        requestedDestination = destination;
+        requestedTargetCell = TargetCell.of(graphTarget);
         planning = system.sharedMesh().plan(SharedMeshRequest.builder(request)
                 .actor(actor.getUuid())
                 .target(target.getUuid())
@@ -251,7 +258,7 @@ public final class SharedMeshPursuit implements AutoCloseable {
                 }
                 return;
             }
-            controller.follow(plan);
+            controller.follow(plan.withTarget(requestedDestination));
             following = true;
         } catch (IllegalArgumentException exception) {
             // The actor moved too far while an asynchronous plan was pending.

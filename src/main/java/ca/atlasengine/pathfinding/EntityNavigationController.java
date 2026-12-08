@@ -3,7 +3,6 @@ package ca.atlasengine.pathfinding;
 import ca.atlasengine.pathfinding.event.NavigationCancelledEvent;
 import ca.atlasengine.pathfinding.event.NavigationCompletedEvent;
 import ca.atlasengine.pathfinding.event.NavigationEvent;
-import ca.atlasengine.pathfinding.event.NavigationEventSink;
 import ca.atlasengine.pathfinding.event.NavigationFailedEvent;
 import ca.atlasengine.pathfinding.event.NavigationStuckEvent;
 import ca.atlasengine.pathfinding.event.PathComputedEvent;
@@ -11,6 +10,8 @@ import ca.atlasengine.pathfinding.event.PathShedEvent;
 import ca.atlasengine.pathfinding.event.RouteReplanEvent;
 import ca.atlasengine.pathfinding.event.TargetUnreachableEvent;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
+import ca.atlasengine.pathfinding.internal.Footprint;
+import ca.atlasengine.pathfinding.internal.Points;
 import ca.atlasengine.pathfinding.internal.RouteLength;
 import ca.atlasengine.pathfinding.internal.SearchLatency;
 import ca.atlasengine.pathfinding.internal.movement.BlockManipulator;
@@ -48,6 +49,7 @@ import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.random.RandomGenerator;
 
@@ -75,7 +77,7 @@ public class EntityNavigationController implements AutoCloseable {
     private final NavigationRequestFactory requests;
     private final ControllerRequestSubmitter submitter;
     private final NavigationProfile navigationProfile;
-    private NavigationProfile activeNavigationProfile;
+    private volatile NavigationProfile activeNavigationProfile;
     private final double movementPerTick;
     private final boolean wallClimberFallback;
     private final boolean refreshBuiltinProfile;
@@ -89,11 +91,14 @@ public class EntityNavigationController implements AutoCloseable {
     private final BlockManipulator manipulator = new BlockManipulator();
     private final ProgressMonitor progress;
 
+    private volatile NavigationRequest searchArea;
     private CompletableFuture<PathResult> pending;
-    private List<PathNode> nodes = List.of();
-    private int nodeIndex;
-    private Point target;
-    private NavigationState state = NavigationState.IDLE;
+    private BoundingBox plannedBox;
+    private volatile List<PathNode> nodes = List.of();
+    private volatile RouteBounds routeBounds;
+    private volatile int nodeIndex;
+    private volatile Point target;
+    private volatile NavigationState state = NavigationState.IDLE;
     private NavigationEventSink events = NavigationEventSink.NONE;
     private int tick;
     private int generation;
@@ -119,7 +124,7 @@ public class EntityNavigationController implements AutoCloseable {
     private int platformJumpAlignmentTicks;
     private int lastGroundImpulseNode = -1;
     /** Set from any thread by {@link #blockChanged}, consumed by tick(). */
-    private volatile boolean blockChangePending;
+    private final AtomicBoolean blockChangePending = new AtomicBoolean();
 
     /**
      * Controllers are created by {@link NavigationSystem#controller(Entity)}
@@ -135,7 +140,7 @@ public class EntityNavigationController implements AutoCloseable {
                                NavigationProfile profile,
                                double movementPerTick,
                                boolean refreshBuiltinProfile,
-                               MovementExecutionMode movementExecutionMode,
+                               MovementExecutionMode movementExecutionMode, int reachRange,
                                RandomGenerator startNodeRandom,
                                ControllerRequestSubmitter submitter,
                                ControllerSchedulingOptions schedulingOptions) {
@@ -153,7 +158,7 @@ public class EntityNavigationController implements AutoCloseable {
         this.schedulingOptions = schedulingOptions;
         this.progress = new ProgressMonitor(movementPerTick);
         this.requests = new NavigationRequestFactory(
-                entity, refreshBuiltinProfile, startNodeRandom);
+                entity, refreshBuiltinProfile, startNodeRandom, reachRange);
         this.submitter = submitter;
         this.navigationProfile = profile;
         this.activeNavigationProfile = profile;
@@ -184,6 +189,9 @@ public class EntityNavigationController implements AutoCloseable {
      */
     public void moveTo(Point newTarget, List<NavigationInfluence> influences,
                        NavigationModifiers modifiers) {
+        if (newTarget != null && !Points.finite(newTarget)) {
+            throw new IllegalArgumentException("target coordinates must be finite");
+        }
         Instance instance = entity.getInstance();
         if (instance == null || newTarget == null || influences == null
                 || influences.stream().anyMatch(Objects::isNull)
@@ -210,7 +218,7 @@ public class EntityNavigationController implements AutoCloseable {
 
     /**
      * Starts following a previously computed plan without submitting another
-     * search. The plan must match this entity's dimensions and begin close to
+     * search. The plan must match this entity's complete collision box and begin close to
      * its current position. Callers should obtain cached plans through a world
      * revision check before replaying them.
      */
@@ -218,17 +226,18 @@ public class EntityNavigationController implements AutoCloseable {
         if (plan == null || !plan.usable()) {
             throw new IllegalArgumentException("usable plan required");
         }
-        if (!sameDimensions(entity.getBoundingBox(), plan.boundingBox())) {
+        if (!entity.getBoundingBox().equals(plan.boundingBox())) {
             throw new IllegalArgumentException("plan bounding box does not match entity");
         }
         observeSearchLanding();
-        PathPostProcessor.Result processed = postProcess(plan.nodes());
+        PathPostProcessor.Result processed = PathPostProcessor.process(entity.getInstance(),
+                plan.profile(), entity.getPosition(), plan.nodes());
         // A plan that starts on the route already being followed needs no
         // start tolerance at all: its first node is one the entity walks
         // through, so the seam is exact rather than approximate.
         // The sun flag is not carried over, so a replayed plan is
         // never treated as sun-truncated however it is applied.
-        boolean spliced = splicer.isArmed()
+        boolean spliced = plan.boundingBox().equals(plannedBox) && splicer.isArmed()
                 && spliceInto(processed.nodes(), false);
         if (!spliced) {
             splicer.disarm();
@@ -239,11 +248,13 @@ public class EntityNavigationController implements AutoCloseable {
             }
         }
         cancelPending();
+        plannedBox = plan.boundingBox();
         beginNavigation(plan.target(), List.of(), NavigationModifiers.NONE,
                 plan.profile());
+        routeStop = plan.stop();
         generation++;
         if (!spliced) {
-            nodes = processed.nodes();
+            installNodes(processed.nodes());
             nodeIndex = Math.min(1, nodes.size());
             // The reset follows the trim so a replayed plan is never treated
             // as sun-truncated.
@@ -254,9 +265,7 @@ public class EntityNavigationController implements AutoCloseable {
     }
 
     /**
-     * Resets everything a new navigation inherits from the last one. The
-     * search reason starts unknown: a replayed plan carries a status but no
-     * reason, so the chaining rules fall back to the terminal radius for it.
+     * Initializes a new intent before its computed or replayed route is installed.
      */
     private void beginNavigation(Point newTarget,
                                  List<NavigationInfluence> influences,
@@ -275,20 +284,68 @@ public class EntityNavigationController implements AutoCloseable {
         if (geometry.movesThroughVolume()) suppressGravity();
     }
 
-    private static boolean sameDimensions(BoundingBox first,
-                                          BoundingBox second) {
-        return Math.abs(first.width() - second.width()) <= 1.0e-6
-                && Math.abs(first.height() - second.height()) <= 1.0e-6
-                && Math.abs(first.depth() - second.depth()) <= 1.0e-6;
+    private boolean bodyChanged() {
+        return plannedBox != null && !plannedBox.equals(entity.getBoundingBox());
+    }
+
+    private void discardRouteForPreviousBody() {
+        plannedBox = null;
+        cancelPending();
+        splicer.disarm();
+        dropRoute();
+        resetRoute();
+        targetUnreachable = false;
+        unreachableRecorded = false;
+        waypointRecoveryAttempted = false;
+        partialContinuationPrefetched = false;
+        transition(NavigationState.COMPUTING);
+        stopDrivenMotion();
     }
 
     private void cancelPending() {
         if (pending != null) pending.cancel(true);
         pending = null;
+        searchArea = null;
+    }
+
+    private void installNodes(List<PathNode> route) {
+        // Short routes are cheaper to check directly.
+        routeBounds = route.size() >= 32 ? RouteBounds.of(route) : null;
+        nodes = route;
+    }
+
+    private record RouteBounds(List<PathNode> route, double minX, double maxX,
+                               double minY, double maxY, double minZ, double maxZ) {
+        static RouteBounds of(List<PathNode> route) {
+            PathNode first = route.getFirst();
+            double minX = first.x(), maxX = minX;
+            double minY = first.y(), maxY = minY;
+            double minZ = first.z(), maxZ = minZ;
+            for (int i = 1; i < route.size(); i++) {
+                PathNode node = route.get(i);
+                minX = Math.min(minX, node.x());
+                maxX = Math.max(maxX, node.x());
+                minY = Math.min(minY, node.y());
+                maxY = Math.max(maxY, node.y());
+                minZ = Math.min(minZ, node.z());
+                maxZ = Math.max(maxZ, node.z());
+            }
+            return new RouteBounds(route, minX, maxX, minY, maxY, minZ, maxZ);
+        }
+
+        boolean misses(int x, int y, int z, Point position, BoundingBox box, double apex) {
+            return outside(x, Math.min(minX, position.x()) + box.minX(), Math.max(maxX, position.x()) + box.maxX())
+                    || outside(z, Math.min(minZ, position.z()) + box.minZ(), Math.max(maxZ, position.z()) + box.maxZ())
+                    || outside(y, Math.min(minY, position.y()) + box.minY(), Math.max(maxY, position.y()) + (box.maxY() + apex));
+        }
+
+        private static boolean outside(int block, double low, double high) {
+            return block + 2.0 <= low || block - 1.0 >= high;
+        }
     }
 
     private void dropRoute() {
-        nodes = List.of();
+        installNodes(List.of());
         nodeIndex = 0;
     }
 
@@ -313,19 +370,20 @@ public class EntityNavigationController implements AutoCloseable {
             cancelNavigation();
             return;
         }
-        // A landed search is read before anything decides to replace it, so
-        // completed work is never discarded on the tick it arrives.
-        acceptPending();
-        if (blockChangePending) {
-            blockChangePending = false;
-            if (!routeExhausted()) replanForBlockChange();
+        // Geometry changes take precedence over an unconsumed search result.
+        if (blockChangePending.get() && blockChangePending.getAndSet(false)) {
+            replanForBlockChange();
+        } else if (target != null && !state.terminal() && bodyChanged()) {
+            recomputePath(RouteReplanEvent.Reason.BOUNDING_BOX_CHANGED);
         }
+        acceptPending();
         if (replanRequested) recomputePath(RouteReplanEvent.Reason.SHED_RETRY);
         // Closing runs before the route is followed and outside it, so a
         // manipulated block is still restored once the route ends.
         manipulator.closeBehind(entity.getInstance(),
                 activeNavigationProfile.mobProfile(), entity.getPosition());
-        if (target == null || state.terminal()) {
+        if (target == null) return;
+        if (state.terminal()) {
             restoreGravity();
             stopDrivenMotion();
             return;
@@ -361,9 +419,10 @@ public class EntityNavigationController implements AutoCloseable {
 
     private void recomputePath(RouteReplanEvent.Reason reason) {
         if (target == null) return;
+        if (bodyChanged()) discardRouteForPreviousBody();
         replanRequested = true;
         emit(RouteReplanEvent.class, () -> new RouteReplanEvent(this, reason));
-        if (!searchSettledOrAbandoned()) return;
+        if (target == null || !searchSettledOrAbandoned()) return;
         Point destination = target;
         Instance instance = entity.getInstance();
         if (instance == null) {
@@ -380,6 +439,8 @@ public class EntityNavigationController implements AutoCloseable {
                 instance, planningStart(destination), destination,
                 entity.getBoundingBox(), activeInfluences,
                 replanner.searchRangeMultiplier(), geometry.isEntityInWater());
+        searchArea = request;
+        plannedBox = request.boundingBox();
         pending = submitter.submit(entity.getUuid(), request,
                 routeExhausted() ? ROUTELESS_PRIORITY : REPLAN_PRIORITY);
         // Keep following the last accepted route while the replacement is
@@ -404,13 +465,15 @@ public class EntityNavigationController implements AutoCloseable {
      * the current route the entity will have reached by the time the search
      * lands, rather than the position it occupies now. Arms the splice this
      * controller applies when the matching plan arrives, and falls back to the
-     * entity's own position whenever no node can carry one.
+     * entity's own position whenever no node can carry one. A changed
+     * collision box invalidates the old route before the next search starts.
      *
      * <p>Callers that submit their own searches for this controller, rather
      * than through {@link #recomputePath()}, must plan from this point and
      * hand the result to {@link #follow(NavigationPlan)}.</p>
      */
     public Point planningStart(Point destination) {
+        if (target != null && bodyChanged()) discardRouteForPreviousBody();
         splicer.disarm();
         planningStartTick = tick;
         Point position = entity.getPosition();
@@ -439,7 +502,7 @@ public class EntityNavigationController implements AutoCloseable {
      */
     private int observedLatencyTicks() {
         return splicer.expectedLatencyTicks((int) SearchLatency.ticks(
-                metrics.snapshot().latency().p90Micros()));
+                metrics.searchLatencyPercentileMicros(0.90)));
     }
 
     /** Records how many ticks the route just applied spent in flight. */
@@ -459,7 +522,7 @@ public class EntityNavigationController implements AutoCloseable {
         RouteSplicer.Join join = splicer.join(nodes, nodeIndex, landed, tick);
         if (join == null) return false;
         int joinedIndex = nodeIndex - join.offset();
-        Point trackingPosition = geometry.waypointTrackingPosition();
+        Point trackingPosition = entity.getPosition();
         // The follower can physically shortcut beyond an armed seam without
         // consuming every graph waypoint leading to it. In that case index
         // rebasing is arithmetically valid but the retained current waypoint
@@ -473,7 +536,7 @@ public class EntityNavigationController implements AutoCloseable {
                 join.nodes().get(joinedIndex).asVec())) {
             return false;
         }
-        nodes = join.nodes();
+        installNodes(join.nodes());
         nodeIndex = joinedIndex;
         activePlatformJumpNode = rebase(activePlatformJumpNode, join.offset());
         platformJumpAlignmentNode =
@@ -492,7 +555,8 @@ public class EntityNavigationController implements AutoCloseable {
 
     /** How far from a plan's start this follower will still begin it. */
     private double startTolerance() {
-        return Math.max(1.5, entity.getBoundingBox().width());
+        BoundingBox box = entity.getBoundingBox();
+        return Math.max(1.5, Math.max(box.width(), box.depth()));
     }
 
     private boolean startsWithinTolerance(List<PathNode> route) {
@@ -535,36 +599,91 @@ public class EntityNavigationController implements AutoCloseable {
      * on by the next {@link #tick()}, which is also where its event fires.
      */
     void blockChanged(Instance instance, Point changedBlock) {
-        if (entity.getInstance() == instance && routeMayCross(changedBlock)) {
-            blockChangePending = true;
+        if (!blockChangePending.get() && entity.getInstance() == instance && routeMayCross(changedBlock)) {
+            blockChangePending.set(true);
         }
     }
 
     /**
      * Whether a block lies near enough to the stretch still to be walked to
-     * matter. Reads only the immutable route and the entity position, so a
-     * stale answer from another thread errs toward a harmless extra replan.
+     * matter, or lies within the reach of an unresolved search.
      */
     private boolean routeMayCross(Point changedBlock) {
+        Point destination = target;
+        if (destination == null || state.terminal()) return false;
+        int x = changedBlock.blockX(), y = changedBlock.blockY(), z = changedBlock.blockZ();
+        BoundingBox box = entity.getBoundingBox();
+        NavigationRequest search = searchArea;
+        if (search != null) {
+            // An in-flight search has no published route yet. An exhausted search
+            // can become reachable through a doorway away from its old endpoint.
+            double radius = search.maxPathLength() + 2;
+            Point start = search.start();
+            if (Math.abs(x - start.x()) <= radius + box.width()
+                    && Math.abs(y - start.y()) <= radius + box.height()
+                    && Math.abs(z - start.z()) <= radius + box.depth()) return true;
+        }
+
         List<PathNode> route = nodes;
-        int remaining = route.size() - nodeIndex;
-        if (remaining <= 0) return false;
-        PathNode end = route.getLast();
+        int first = nodeIndex;
         Point position = entity.getPosition();
-        Point middle = new Vec(
-                (end.x() + position.x()) * 0.5,
-                (end.y() + position.y()) * 0.5,
-                (end.z() + position.z()) * 0.5);
-        Point changedCenter = new Vec(
-                changedBlock.blockX() + 0.5,
-                changedBlock.blockY() + 0.5,
-                changedBlock.blockZ() + 0.5);
-        return changedCenter.distance(middle) < remaining;
+        double px = position.x(), py = position.y(), pz = position.z();
+        double apex = activeNavigationProfile.groundCapabilities().platformJump().apexClearance();
+        // Include the entity's live position for the segment into the route.
+        // A partial route's tail is tested separately below.
+        RouteBounds bounds = routeBounds;
+        if (first < route.size() && bounds != null && bounds.route == route
+                && bounds.misses(x, y, z, position, box, apex)) {
+            first = route.size();
+            PathNode end = route.getLast();
+            px = end.x();
+            py = end.y();
+            pz = end.z();
+        }
+        for (int i = first; i < route.size(); i++) {
+            PathNode next = route.get(i);
+            double jump = next.movement() == PathNode.Movement.JUMP ? apex : 0;
+            if (touchesRoute(y, py, next.y(), box.minY(), box.maxY() + jump)
+                    && crossesFootprint(x, z, px, pz, next.x(), next.z(), box)) return true;
+            px = next.x();
+            py = next.y();
+            pz = next.z();
+        }
+        // Replayed partial plans have no local search snapshot.
+        return state == NavigationState.PARTIAL
+                && touchesRoute(x, px, destination.x(), box.minX(), box.maxX())
+                && touchesRoute(y, py, destination.y(), box.minY(), box.maxY())
+                && touchesRoute(z, pz, destination.z(), box.minZ(), box.maxZ());
+    }
+
+    private static boolean crossesFootprint(int x, int z, double fromX, double fromZ,
+                                            double toX, double toZ, BoundingBox box) {
+        if (!touchesRoute(x, fromX, toX, box.minX(), box.maxX())
+                || !touchesRoute(z, fromZ, toZ, box.minZ(), box.maxZ())) return false;
+        double dx = toX - fromX, dz = toZ - fromZ;
+        if (dx == 0 || dz == 0) return true;
+        // For a diagonal, also project onto the axis perpendicular to travel.
+        // A block in a far corner of the segment's bounds misses the swept body.
+        double offsetX = (x - fromX) + 0.5 - (box.minX() + box.maxX()) * 0.5;
+        double offsetZ = (z - fromZ) + 0.5 - (box.minZ() + box.maxZ()) * 0.5;
+        // Each half-extent includes half the edited block and one neighboring block.
+        double reach = Math.abs(dz) * (box.width() * 0.5 + 1.5)
+                + Math.abs(dx) * (box.depth() * 0.5 + 1.5);
+        return Math.abs(dx * offsetZ - dz * offsetX) <= reach;
+    }
+
+    private static boolean touchesRoute(int block, double from, double to, double low, double high) {
+        // Include the neighboring support and hazard blocks read during classification.
+        return block + 2.0 > Math.min(from, to) + low && block - 1.0 < Math.max(from, to) + high;
     }
 
     private void replanForBlockChange() {
-        // The changed block may lie on the very stretch a splice would
-        // retain, so this replan starts from the entity itself.
+        if (target == null || state.terminal()) return;
+        cancelPending();
+        splicer.disarm();
+        targetUnreachable = false;
+        unreachableRecorded = false;
+        partialContinuationPrefetched = false;
         spliceSuppressed = true;
         recomputePath(RouteReplanEvent.Reason.BLOCK_CHANGE);
     }
@@ -588,7 +707,9 @@ public class EntityNavigationController implements AutoCloseable {
                         () -> new PathShedEvent(this, shedBackoffUntilTick));
                 return;
             }
+            NavigationRequest completedArea = searchArea;
             adoptPath(path);
+            if (path.status() == PathStatus.FOUND && searchArea == completedArea) searchArea = null;
             emit(PathComputedEvent.class, () -> new PathComputedEvent(
                     this, path.status(), path.stop(), nodes));
             if (!wallClimberFallback && state == NavigationState.PARTIAL
@@ -630,7 +751,7 @@ public class EntityNavigationController implements AutoCloseable {
             replanRequested = true;
             return;
         }
-        nodes = processed.nodes();
+        installNodes(processed.nodes());
         pathTruncatedForSun = processed.truncatedForSun();
         nodeIndex = Math.min(1, nodes.size());
         progress.resetWaypoint();
@@ -677,7 +798,7 @@ public class EntityNavigationController implements AutoCloseable {
         }
         double safetyTail = Math.max(8,
                 (observedLatencyTicks() + 2) * movementPerTick);
-        if (remainingRouteDistance() > safetyTail) return;
+        if (RouteLength.exceeds(entity.getPosition(), nodes, nodeIndex, safetyTail)) return;
 
         partialContinuationPrefetched = true;
         switch (replanner.continueLongPartialRoute(
@@ -693,10 +814,6 @@ public class EntityNavigationController implements AutoCloseable {
                 // only after the follower actually consumes it.
             }
         }
-    }
-
-    private double remainingRouteDistance() {
-        return RouteLength.from(entity.getPosition(), nodes, nodeIndex);
     }
 
     private NavigationState fallbackState(NavigationState terminal) {
@@ -739,7 +856,7 @@ public class EntityNavigationController implements AutoCloseable {
         manipulator.openAt(entity.getInstance(),
                 activeNavigationProfile.mobProfile(), waypoint,
                 entity.getBoundingBox());
-        Point position = geometry.waypointTrackingPosition();
+        Point position = entity.getPosition();
         boolean climbableWaypoint = geometry.isClimbableWaypoint(node);
         PathNode next = nodeIndex + 1 < nodes.size()
                 ? nodes.get(nodeIndex + 1) : null;
@@ -879,15 +996,16 @@ public class EntityNavigationController implements AutoCloseable {
 
     private boolean goalReached() {
         if (target == null) return false;
-        // A volume navigator is steered to its target cell's bottom centre.
         boolean volume = geometry.alwaysMovesThroughVolume();
-        Point goal = volume
-                ? new Vec(Math.floor(target.x()) + 0.5, Math.floor(target.y()),
-                        Math.floor(target.z()) + 0.5)
-                : target;
+        BoundingBox box = entity.getBoundingBox();
         double tolerance = Math.max(volume ? 0.7 : 0.5,
-                entity.getBoundingBox().width() / 2);
-        return entity.getPosition().distance(goal) <= tolerance;
+                Math.max(box.width(), box.depth()) / 2);
+        Point position = entity.getPosition();
+        if (!volume) return position.distanceSquared(target) <= tolerance * tolerance;
+        // Match the final waypoint projected from the planner's graph anchor.
+        Point anchor = Footprint.graphPosition(target, box);
+        return position.distanceSquared(anchor.blockX() + Footprint.width(box) * 0.5,
+                anchor.blockY(), anchor.blockZ() + Footprint.depth(box) * 0.5) <= tolerance * tolerance;
     }
 
     private NavigationProfile currentBaseProfile() {
@@ -977,8 +1095,28 @@ public class EntityNavigationController implements AutoCloseable {
      */
     @Override
     public void close() {
+        stop();
+    }
+
+    /** Stops navigation on the tick thread. A later moveTo or follow starts a new route. */
+    public void stop() {
         cancelPending();
+        if (target != null && !state.terminal()) stopDrivenMotion();
         restoreGravity();
+        dropRoute();
+        target = null;
+        plannedBox = null;
+        partialContinuationPrefetched = false;
+        targetUnreachable = false;
+        activeInfluences = List.of();
+        activeModifiers = NavigationModifiers.NONE;
+        replanRequested = false;
+        blockChangePending.set(false);
+        lastSubmitTick = -1;
+        shedBackoffUntilTick = 0;
+        planningStartTick = -1;
+        spliceSuppressed = false;
+        splicer.disarm();
         cancelNavigation();
     }
 

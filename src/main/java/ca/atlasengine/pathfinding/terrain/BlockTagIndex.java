@@ -6,6 +6,7 @@ import net.minestom.server.registry.RegistryKey;
 import net.minestom.server.registry.RegistryTag;
 
 import java.util.BitSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Block-tag membership read from Minestom's block registry.
@@ -19,6 +20,8 @@ import java.util.BitSet;
  * namespace used by baseline block tags.</p>
  */
 public final class BlockTagIndex {
+    private static final ConcurrentHashMap<String, BitSet> STRING_CACHE = new ConcurrentHashMap<>();
+
     private BlockTagIndex() {
     }
 
@@ -32,7 +35,12 @@ public final class BlockTagIndex {
 
     /** Short-name overload resolving in the {@code minecraft} namespace. */
     public static boolean contains(String tag, Block block) {
-        return contains(key(tag), block);
+        BitSet bits = STRING_CACHE.get(tag);
+        if (bits == null) {
+            bits = membership(tag);
+            STRING_CACHE.putIfAbsent(tag, bits);
+        }
+        return bits.get(block.id());
     }
 
     /**

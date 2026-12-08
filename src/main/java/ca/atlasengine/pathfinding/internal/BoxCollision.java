@@ -3,7 +3,6 @@ package ca.atlasengine.pathfinding.internal;
 import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
-import net.minestom.server.coordinate.Vec;
 import net.minestom.server.instance.block.Block;
 
 /**
@@ -32,17 +31,25 @@ public final class BoxCollision {
 
     private static boolean intersects(Block.Getter blocks, BoundingBox box,
                                       Point position, boolean skipClimbables) {
-        var cells = box.getBlocks(position);
-        while (cells.hasNext()) {
-            var cell = cells.next();
-            int x = cell.blockX();
-            int y = cell.blockY();
-            int z = cell.blockZ();
-            Block block = blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
-            if (skipClimbables && BlockTraversalData.isClimbable(block)) continue;
-            if (block.collisionShape().intersectBox(
-                    position.sub(new Vec(x, y, z)), box)) {
-                return true;
+        double px = position.x();
+        double py = position.y();
+        double pz = position.z();
+        int minX = (int) Math.floor(box.minX() + px);
+        int minY = (int) Math.floor(box.minY() + py);
+        int minZ = (int) Math.floor(box.minZ() + pz);
+        int maxX = (int) Math.floor(box.maxX() + px);
+        int maxY = (int) Math.floor(box.maxY() + py);
+        int maxZ = (int) Math.floor(box.maxZ() + pz);
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    Block block = blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
+                    if (block.air()) continue;
+                    if (skipClimbables && BlockTraversalData.isClimbable(block)) continue;
+                    if (block.collisionShape().intersectBox(position.sub(x, y, z), box)) {
+                        return true;
+                    }
+                }
             }
         }
         return false;

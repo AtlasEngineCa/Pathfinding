@@ -1,6 +1,7 @@
 package ca.atlasengine.pathfinding.search;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Cooperative cancellation and monotonic deadline for one search.
@@ -18,8 +19,8 @@ public record SearchControl(CancellationToken cancellation, long deadlineNanos) 
             throw new IllegalArgumentException("timeout must be positive");
         }
         long now = System.nanoTime();
-        long duration = timeout.toNanos();
-        long deadline = duration >= Long.MAX_VALUE - now ? Long.MAX_VALUE : now + duration;
+        long duration = TimeUnit.NANOSECONDS.convert(timeout);
+        long deadline = now >= Long.MAX_VALUE - duration ? Long.MAX_VALUE : now + duration;
         return new SearchControl(cancellation, deadline);
     }
 
@@ -28,7 +29,7 @@ public record SearchControl(CancellationToken cancellation, long deadlineNanos) 
     }
 
     public boolean timedOut() {
-        return System.nanoTime() >= deadlineNanos;
+        return deadlineNanos != Long.MAX_VALUE && System.nanoTime() >= deadlineNanos;
     }
 
     /** Whether the search must stop now, by cancellation or deadline. */

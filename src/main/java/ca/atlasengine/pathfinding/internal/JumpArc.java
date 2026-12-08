@@ -99,14 +99,6 @@ public final class JumpArc {
                 DESCENT_TICK * Math.sqrt(peak - rise));
     }
 
-    /** The entity's own box, grown upward by {@link #headroom}. */
-    private static BoundingBox grown(BoundingBox box, Point from, Point to,
-                                     double apexClearance) {
-        double headroom = headroom(to.y() - from.y(), apexClearance);
-        return new BoundingBox(box.relativeStart(), box.relativeEnd()
-                .withY(box.relativeEnd().y() + headroom));
-    }
-
     /**
      * Point-sampling the arc lets the box step diagonally past a block corner
      * between two samples, so a swept test is the only one the follower and
@@ -117,7 +109,15 @@ public final class JumpArc {
     public static boolean clear(Block.Getter blocks, BoundingBox box,
                                 Point from, Point to, double apexClearance,
                                 BooleanSupplier budget) {
-        BoundingBox grown = grown(box, from, to, apexClearance);
+        double rise = to.y() - from.y();
+        double peak = peak(rise, apexClearance);
+        double headroom = headroom(rise, apexClearance);
+        if (openAirEnvelope(blocks, box, from, to, peak, headroom, budget)) {
+            return true;
+        }
+        if (budget != null && !budget.getAsBoolean()) return false;
+        BoundingBox grown = new BoundingBox(box.relativeStart(), box.relativeEnd()
+                .withY(box.relativeEnd().y() + headroom));
         // A sweep discards whatever the box already overlaps when it starts,
         // and the grown box reaches above the standing one, so the takeoff
         // is the one position no sweep along the arc can judge.
@@ -137,6 +137,38 @@ public final class JumpArc {
                 return false;
             }
             previous = next;
+        }
+        return true;
+    }
+
+    /**
+     * Exact open-air fast path: if every cell in the bounding volume enclosing
+     * the entire grown arc is air and no block immediately beneath that volume
+     * protrudes above its cell (e.g. fences or walls), the swept box cannot
+     * collide with anything along the flight.
+     */
+    private static boolean openAirEnvelope(
+            Block.Getter blocks, BoundingBox box, Point from, Point to,
+            double peak, double headroom, BooleanSupplier budget) {
+        if (budget != null && !budget.getAsBoolean()) return false;
+        int minX = (int) Math.floor(Math.min(from.x(), to.x()) + box.minX());
+        int maxX = (int) Math.floor(Math.max(from.x(), to.x()) + box.maxX());
+        int minZ = (int) Math.floor(Math.min(from.z(), to.z()) + box.minZ());
+        int maxZ = (int) Math.floor(Math.max(from.z(), to.z()) + box.maxZ());
+        int minY = (int) Math.floor(Math.min(from.y(), to.y()) + box.minY());
+        int maxY = (int) Math.floor(from.y() + peak + box.maxY() + headroom);
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                Block below = blocks.getBlock(x, minY - 1, z, Block.Getter.Condition.TYPE);
+                if (!below.air() && below.collisionShape().relativeEnd().y() > 1.0) {
+                    return false;
+                }
+                for (int y = minY; y <= maxY; y++) {
+                    if (!blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE).air()) {
+                        return false;
+                    }
+                }
+            }
         }
         return true;
     }

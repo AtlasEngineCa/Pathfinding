@@ -6,14 +6,11 @@ import ca.atlasengine.pathfinding.result.PathNodeCost;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.result.PathStop;
-import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
-import net.minestom.server.coordinate.Vec;
 
 import java.util.List;
-import java.util.Objects;
 
 /**
  * Immutable, world-independent output that can be stored or given directly
@@ -39,17 +36,20 @@ public record NavigationPlan(
     public NavigationPlan {
         if (start == null || target == null || boundingBox == null
                 || profile == null || status == null || nodes == null
-                || nodes.stream().anyMatch(Objects::isNull)
                 || nodeCosts == null
-                || nodeCosts.stream().anyMatch(Objects::isNull)
                 || visitedNodes < 0 || examinedNeighbors < 0
                 || (!nodeCosts.isEmpty() && nodeCosts.size() != nodes.size())) {
             throw new IllegalArgumentException("invalid navigation plan");
         }
-        start = new Vec(start.x(), start.y(), start.z());
-        target = new Vec(target.x(), target.y(), target.z());
-        nodes = List.copyOf(nodes);
-        nodeCosts = List.copyOf(nodeCosts);
+        if (stop == null) stop = PathStop.NOT_SEARCHED;
+        start = start.asVec();
+        target = target.asVec();
+        try {
+            nodes = List.copyOf(nodes);
+            nodeCosts = List.copyOf(nodeCosts);
+        } catch (NullPointerException nullElement) {
+            throw new IllegalArgumentException("null waypoint or node cost", nullElement);
+        }
     }
 
     /** Keeps the route, its work counters, and its per-cell charged costs. */
@@ -87,16 +87,17 @@ public record NavigationPlan(
      * parity gate still compares it bit for bit.
      */
     public NavigationPlan withTarget(Point newTarget) {
+        if (target.equals(newTarget)) return this;
         return new NavigationPlan(
                 start, newTarget, boundingBox, profile, status, nodes,
-                visitedNodes, examinedNeighbors, nodeCosts);
+                visitedNodes, examinedNeighbors, nodeCosts, stop);
     }
 
     /** The same route priced as one whole search charged it. */
     public NavigationPlan withNodeCosts(List<PathNodeCost> costs) {
-        return new NavigationPlan(
-                start, target, boundingBox, profile, status, nodes,
-                visitedNodes, examinedNeighbors, costs);
+        if (costs == nodeCosts) return this;
+        return new NavigationPlan(start, target, boundingBox, profile, status, nodes,
+                visitedNodes, examinedNeighbors, costs, stop);
     }
 
     /**

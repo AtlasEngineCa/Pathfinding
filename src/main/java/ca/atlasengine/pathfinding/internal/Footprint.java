@@ -1,6 +1,7 @@
 package ca.atlasengine.pathfinding.internal;
 
 import net.minestom.server.collision.BoundingBox;
+import net.minestom.server.coordinate.Point;
 
 /**
  * How many block cells an entity box spans when anchored at a graph cell's
@@ -26,6 +27,13 @@ public final class Footprint {
 
     public static int depth(BoundingBox box) {
         return cells(box.depth());
+    }
+
+    /** Converts a body center into the graph cell whose waypoint is nearest to it. */
+    public static Point graphPosition(Point position, BoundingBox box) {
+        int width = width(box), depth = depth(box);
+        if (width == 1 && depth == 1) return position;
+        return position.sub((width - 1) * 0.5, 0, (depth - 1) * 0.5);
     }
 
     /** Mean of the three extents, which separates small flyers from large. */

@@ -49,10 +49,11 @@ final class SearchFrontier {
 
     private void moveUp(int position) {
         SearchNode node = entries[position];
+        float nodeRank = node.rank;
         while (position != 0) {
-            int parentPosition = (position - 1) / ARITY;
+            int parentPosition = (position - 1) >>> 2;
             SearchNode parent = entries[parentPosition];
-            if (node.rank >= parent.rank) break;
+            if (nodeRank >= parent.rank) break;
             entries[position] = parent;
             parent.frontierSlot = position;
             position = parentPosition;
@@ -63,8 +64,9 @@ final class SearchFrontier {
 
     private void moveDown(int position) {
         SearchNode node = entries[position];
+        float nodeRank = node.rank;
         while (true) {
-            int firstChild = position * ARITY + 1;
+            int firstChild = (position << 2) + 1;
             if (firstChild >= size) break;
             int bestPosition = firstChild;
             float bestScore = entries[firstChild].rank;
@@ -76,7 +78,7 @@ final class SearchFrontier {
                     bestPosition = child;
                 }
             }
-            if (bestScore >= node.rank) break;
+            if (bestScore >= nodeRank) break;
             SearchNode child = entries[bestPosition];
             entries[position] = child;
             child.frontierSlot = position;

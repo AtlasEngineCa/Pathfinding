@@ -1,7 +1,7 @@
 package ca.atlasengine.pathfinding.internal.search;
 
-import ca.atlasengine.pathfinding.result.PathResult;
-import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.search.NavigationRequest;
 
 import java.util.List;
 
@@ -10,6 +10,12 @@ import java.util.List;
  * the terrain classification, and the movement model of a single search.
  */
 abstract class NodeEvaluator {
+    static boolean startFitsBuildHeight(NavigationRequest request) {
+        double y = request.start().y();
+        return y + request.boundingBox().minY() >= request.entityState().minBuildHeight()
+                && y + request.boundingBox().maxY() <= request.entityState().maxBuildHeight() + 1.0;
+    }
+
     abstract SearchNode getStart();
 
     abstract List<SearchNode> getNeighbors(SearchNode current);
@@ -22,8 +28,7 @@ abstract class NodeEvaluator {
     abstract boolean exceedsPathLength(
             SearchNode start, SearchNode current, double maxPathLength);
 
-    abstract PathResult result(
-            PathStatus status, SearchNode end, int visited, int examined);
+    abstract PathNode waypoint(SearchNode node, PathNode previous);
 
     boolean relaxable(SearchNode neighbor) {
         return true;
