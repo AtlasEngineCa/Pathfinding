@@ -3,17 +3,18 @@ package ca.atlasengine.pathfinding.internal.movement;
 import ca.atlasengine.pathfinding.MovementExecutionMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
-import net.minestom.server.ServerFlag;
 import net.minestom.server.collision.CollisionUtils;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
+import net.minestom.server.property.ServerProperties;
 
 /**
  * Live view of the navigation state a {@link MovementExecutor} needs.
  */
 public interface MovementContext {
     /** Velocity units per block of displacement per tick. */
-    double VELOCITY_PER_BLOCK_PER_TICK = ServerFlag.SERVER_TICKS_PER_SECOND;
+    double VELOCITY_PER_BLOCK_PER_TICK =
+            ServerProperties.SERVER_TICKS_PER_SECOND.get();
 
     Entity entity();
 

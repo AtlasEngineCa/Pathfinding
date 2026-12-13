@@ -29,6 +29,9 @@ public final class BlockTraversalData {
             "brewing_stand", "conduit", "lectern", "composter",
             "dragon_egg", "mud", "dried_ghast", "sniffer_egg",
             "piston", "sticky_piston", "piston_head", "moving_piston",
+            // 26.4: StrawBedBlock (an AbstractBedBlock outside #beds) and
+            // ShelfMushroomBlock both return false from isPathfindable.
+            "straw_bed", "shelf_mushroom",
             "glass_pane", "white_stained_glass_pane", "orange_stained_glass_pane",
             "magenta_stained_glass_pane", "light_blue_stained_glass_pane",
             "yellow_stained_glass_pane", "lime_stained_glass_pane",

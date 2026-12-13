@@ -35,6 +35,8 @@ public final class BuiltinMobProfiles {
                     MobTraversalProfile.GOAT),
             Map.entry(EntityType.WOLF,
                     MobTraversalProfile.WOLF),
+            Map.entry(EntityType.FROSTBITE,
+                    MobTraversalProfile.FROSTBITE),
             Map.entry(EntityType.CHICKEN,
                     MobTraversalProfile.CHICKEN),
             Map.entry(EntityType.RAVAGER,

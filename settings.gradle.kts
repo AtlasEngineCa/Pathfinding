@@ -7,8 +7,10 @@ pluginManagement {
 
 rootProject.name = "minestom-pathfinding"
 
-// Use the adjacent checkout during development. A source archive remains
-// buildable elsewhere when a published minestomVersion is supplied.
-if (file("../Minestom/settings.gradle.kts").exists()) {
+// Builds resolve the published minestomVersion. The adjacent ../Minestom
+// checkout is substituted only on request (-PlocalMinestom=true), since it may
+// track a different Minecraft version than the one this branch targets.
+if (providers.gradleProperty("localMinestom").orNull == "true"
+        && file("../Minestom/settings.gradle.kts").exists()) {
     includeBuild("../Minestom")
 }

@@ -57,7 +57,7 @@ class EveryBuiltinMobE2ETest {
                 .sorted(Comparator.comparing(type -> type.key().asString()))
                 .toList();
 
-        assertEquals(90, mobs.size(),
+        assertEquals(91, mobs.size(),
                 "Minestom's living-mob registry changed; every new type must "
                         + "remain in this automatically exercised matrix");
 

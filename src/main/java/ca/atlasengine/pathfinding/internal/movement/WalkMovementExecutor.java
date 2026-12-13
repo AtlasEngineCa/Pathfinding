@@ -9,6 +9,7 @@ import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
+import net.minestom.server.instance.Chunk;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.block.Block;
 
@@ -148,15 +149,15 @@ public final class WalkMovementExecutor implements MovementExecutor {
         if (instance == null) return null;
         BoundingBox box = entity.getBoundingBox();
         Pos base = entity.getPosition();
-        PhysicsResult lift = CollisionUtils.handlePhysics(instance, null, box,
+        PhysicsResult lift = CollisionUtils.handlePhysics(instance, (Chunk) null, box,
                 base, new Vec(0, stepHeight, 0), null, false);
         double lifted = lift.newPosition().y() - base.y();
         if (lifted <= 1.0e-6) return null;
-        PhysicsResult across = CollisionUtils.handlePhysics(instance, null,
+        PhysicsResult across = CollisionUtils.handlePhysics(instance, (Chunk) null,
                 box, lift.newPosition(), movement, null, false);
         if (squaredGround(across.newPosition(), lift.newPosition())
                 <= squaredGround(blocked.newPosition(), base)) return null;
-        return CollisionUtils.handlePhysics(instance, null, box,
+        return CollisionUtils.handlePhysics(instance, (Chunk) null, box,
                 across.newPosition(), new Vec(0, -lifted, 0), null, false)
                 .newPosition();
     }

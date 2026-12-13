@@ -132,6 +132,11 @@ public final class MobTraversalProfile {
             .malus(TerrainType.ON_TOP_OF_POWDER_SNOW, -1)
             .canFloat(true)
             .build();
+    /** 26.4 Frostbite: a zombie that walks through powder snow. */
+    public static final MobTraversalProfile FROSTBITE = builder("frostbite")
+            .malus(TerrainType.POWDER_SNOW, 0)
+            .malus(TerrainType.ON_TOP_OF_POWDER_SNOW, 0)
+            .build();
     public static final MobTraversalProfile CAMEL = builder("camel")
             .from(ANIMAL)
             .canFloat(true)
