@@ -20,7 +20,7 @@ jmh {
 }
 
 group = "ca.atlasengine"
-version = "13.0.0"
+version = "13.1.0"
 
 repositories {
     mavenCentral()
