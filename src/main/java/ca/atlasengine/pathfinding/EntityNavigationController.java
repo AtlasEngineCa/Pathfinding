@@ -69,6 +69,10 @@ public class EntityNavigationController implements AutoCloseable {
     private static final int REPLAN_PRIORITY = 10;
     /** Ticks a jump takes to come back down, before which the same waypoint earns no second one. */
     private static final int GROUND_IMPULSE_INTERVAL_TICKS = 15;
+    /** Searches a follower may ask for from one spot before it is called stuck there. */
+    private static final int MAX_WAYPOINT_RECOVERIES = 3;
+    /** Distance travelled since the last such search that shows it worked. */
+    private static final double RECOVERY_PROGRESS = 2;
     private static final WalkMovementExecutor WALK = new WalkMovementExecutor();
     private static final ClimbMovementExecutor CLIMB = new ClimbMovementExecutor();
     private static final MovementExecutor VOLUME = new VolumeMovementExecutor();
@@ -119,7 +123,8 @@ public class EntityNavigationController implements AutoCloseable {
     private boolean targetUnreachable;
     private boolean unreachableRecorded;
     private boolean partialContinuationPrefetched;
-    private boolean waypointRecoveryAttempted;
+    private int waypointRecoveries;
+    private Point recoveryPosition;
     private int activePlatformJumpNode = -1;
     private double activePlatformJumpSpeed;
     private int platformJumpAlignmentNode = -1;
@@ -263,7 +268,8 @@ public class EntityNavigationController implements AutoCloseable {
         travelRequired = !goalReached();
         targetUnreachable = false;
         unreachableRecorded = false;
-        waypointRecoveryAttempted = false;
+        waypointRecoveries = 0;
+        recoveryPosition = null;
         routeStop = PathStop.NOT_SEARCHED;
         activeInfluences = influences;
         activeModifiers = modifiers;
@@ -281,7 +287,8 @@ public class EntityNavigationController implements AutoCloseable {
         splicer.disarm();
         targetUnreachable = false;
         unreachableRecorded = false;
-        waypointRecoveryAttempted = false;
+        waypointRecoveries = 0;
+        recoveryPosition = null;
         partialContinuationPrefetched = false;
         abandonRoute();
     }
@@ -407,6 +414,9 @@ public class EntityNavigationController implements AutoCloseable {
             if (wallClimberFallback && state == NavigationState.PARTIAL && routeExhausted()) {
                 recordTerminalPartial();
                 stopDrivenMotion();
+            } else if (state == NavigationState.PARTIAL && routeExhausted()) {
+                // Standing at the end of the best route there is, between one
+                // search and the next: whether there is a way on is theirs to say.
             } else {
                 transition(NavigationState.STUCK);
             }
@@ -918,12 +928,19 @@ public class EntityNavigationController implements AutoCloseable {
         progress.armWaypointTimeout(position, waypoint);
         driveWaypointMovement(node, waypoint, climbableWaypoint);
         if (!progress.waypointTimedOut()) return;
-        // A timed-out waypoint earns one search from where the entity actually stands.
-        if (waypointRecoveryAttempted) {
+        // A timed-out waypoint earns a search from where the entity actually
+        // stands. A few of them, since the first is often asked for mid-jump
+        // or mid-fall and answered for somewhere the entity no longer is, and
+        // the count starts over once one of them has got it moving again.
+        if (recoveryPosition != null && position.distance(recoveryPosition) >= RECOVERY_PROGRESS) {
+            waypointRecoveries = 0;
+        }
+        if (waypointRecoveries >= MAX_WAYPOINT_RECOVERIES) {
             transition(NavigationState.STUCK);
             return;
         }
-        waypointRecoveryAttempted = true;
+        waypointRecoveries++;
+        recoveryPosition = position;
         splicer.disarm();
         spliceSuppressed = true;
         abandonRoute();

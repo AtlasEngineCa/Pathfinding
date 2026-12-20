@@ -78,10 +78,12 @@ public final class GroundTerrain {
     /** Classifies one footprint outside any search, with nothing cached. */
     public static TerrainType classify(Block.Getter blocks, int x, int y, int z, BoundingBox box,
                                        MobTraversalProfile profile, boolean amphibious, SearchControl control) {
-        return classify(blocks, x, y, z, box, profile, amphibious, control, null, null, null, null);
+        // Nothing here says whether the body climbs, so a ladder is read the lenient way.
+        return classify(blocks, x, y, z, box, profile, amphibious, true, control, null, null, null, null);
     }
 
     /**
+     * @param climbs       whether the body climbs ladders and vines rather than walking past them
      * @param hazards      the search's neighbor-hazard cache, or null
      * @param bodyBlock    the block at the anchor cell if the caller already read it, or null
      * @param supportBelow the block under the anchor cell if the caller already read it, or null
@@ -89,7 +91,7 @@ public final class GroundTerrain {
      */
     static TerrainType classify(
             Block.Getter blocks, int minX, int minY, int minZ, BoundingBox box, MobTraversalProfile profile,
-            boolean waterBorderAtCellLevel, SearchControl control, GroundHazards hazards,
+            boolean waterBorderAtCellLevel, boolean climbs, SearchControl control, GroundHazards hazards,
             Block bodyBlock, Block supportBelow, SearchNode owner) {
         TerrainClassification classification = profile.classification();
         int typesMask = 0;
@@ -116,7 +118,7 @@ public final class GroundTerrain {
                     boolean anchor = x == minX && dy == 0 && z == minZ;
                     Block block = anchor && bodyBlock != null
                             ? bodyBlock : blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
-                    if (!block.air() && ClearanceProbe.panel(block)) {
+                    if (!block.air() && ClearanceProbe.panel(block, climbs)) {
                         if (owner != null) owner.hasOpenable = true;
                         if (opensDoors && rest == null && BlockTraversalData.openableFamily(block) != null) {
                             rest = new Vec(minX + sizeX * 0.5, minY, minZ + sizeZ * 0.5);
@@ -147,7 +149,7 @@ public final class GroundTerrain {
                                 if (owner != null) owner.floor = floor;
                                 stand = new Vec(minX + sizeX * 0.5, floor, minZ + sizeZ * 0.5);
                             }
-                            if (obstructs(blocks, block, x, y, z, minY, stand, box, profile))
+                            if (obstructs(blocks, block, x, y, z, minY, stand, box, profile, climbs))
                                 cell = TerrainType.BLOCKED;
                         }
                     }
@@ -201,12 +203,14 @@ public final class GroundTerrain {
      */
     private static boolean obstructs(
             Block.Getter blocks, Block block, int x, int y, int z, int footY,
-            Point stand, BoundingBox box, MobTraversalProfile profile) {
+            Point stand, BoundingBox box, MobTraversalProfile profile, boolean climbs) {
         // A climbable column is held, not walked past, and the climb waypoint
-        // stands the box outside the climb face rather than in the cell.
-        // Scaffolding is tagged climbable and yet fills its cell with a frame
-        // nothing passes through, so it is judged by its shape like any block.
-        if (BlockTraversalData.isClimbable(block) && !block.compare(Block.SCAFFOLDING)
+        // stands the box outside the climb face rather than in the cell. To a
+        // body that does not climb, a ladder is a plate on the wall it either
+        // fits beside or does not. Scaffolding is tagged climbable and yet
+        // fills its cell with a frame nothing passes through, so it is judged
+        // by its shape like any block.
+        if (climbs && BlockTraversalData.isClimbable(block) && !block.compare(Block.SCAFFOLDING)
                 && BlockTraversalData.isClimbableAt(blocks, x, footY, z)) {
             return false;
         }
@@ -222,13 +226,14 @@ public final class GroundTerrain {
             boolean underfoot = shape.intersectBox(stand.sub(x, y, z), box);
             // Walked onto without a jump, it only has to leave the head room.
             if (top <= stand.y() + STEP_HEIGHT) return underfoot && liftsIntoCeiling(blocks, top, stand, box);
-            // Anything taller under the body is jumped onto, which is the
-            // cell above this one and that cell's edges to judge: a top
-            // trapdoor or a cauldron is not walked into at floor level.
-            if (underfoot && supportTop(block) > 0) return true;
-            // What holds nothing up is hopped over instead, an upright panel
-            // across the way or a pod on the wall, which takes head room
-            // above it and on both sides of it.
+            // Anything taller under the body is not walked into at floor
+            // level. Where it holds a body up, a top trapdoor or a cauldron,
+            // it is jumped onto, which is the cell above this one and that
+            // cell's edges to judge. Where it does not, a pod on the wall or
+            // a ladder's plate under a wide body, there is no standing here.
+            if (underfoot) return true;
+            // Clear of the body and across the way, an upright panel is
+            // hopped over, which takes head room above it and on both sides.
             return crossed(blocks, shape, x, y, z, stand, box, 1, 0)
                     && cramped(blocks, top, stand, box, 1, 0)
                     || crossed(blocks, shape, x, y, z, stand, box, 0, 1)

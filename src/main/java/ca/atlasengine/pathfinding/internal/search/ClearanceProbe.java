@@ -178,11 +178,12 @@ final class ClearanceProbe {
         Point position = null;
         BoundingBox swept = null;
         var manipulation = evaluator.profile.blockManipulation();
+        boolean climbs = evaluator.capabilities.climbables().enabled();
         for (int blockX = (int) Math.floor(minX); blockX <= lastX; blockX++) {
             for (int blockY = (int) Math.floor(minY); blockY <= lastY; blockY++) {
                 for (int blockZ = (int) Math.floor(minZ); blockZ <= lastZ; blockZ++) {
                     Block block = blocks.getBlock(blockX, blockY, blockZ, Block.Getter.Condition.TYPE);
-                    if (block.air() || !panel(block)) continue;
+                    if (block.air() || !panel(block, climbs)) continue;
                     if (position == null) {
                         position = new Vec((minX + maxX) / 2, minY, (minZ + maxZ) / 2);
                         swept = new BoundingBox(maxX - minX, maxY - minY, maxZ - minZ);
@@ -208,10 +209,15 @@ final class ClearanceProbe {
         return false;
     }
 
-    /** A block whose shape is a panel that turns with its state: a door, a trapdoor or a fence gate. */
-    static boolean panel(Block block) {
+    /**
+     * A block whose shape is a thin panel on one side of its cell: a door, a
+     * trapdoor or a fence gate, which turn with their state, and to a body
+     * that does not climb it, a ladder. A climber's way past a ladder is the
+     * climb's own to judge.
+     */
+    static boolean panel(Block block, boolean climbs) {
         return BlockTraversalData.isDoor(block) || BlockTraversalData.isTrapdoor(block)
-                || BlockTraversalData.isFenceGate(block);
+                || BlockTraversalData.isFenceGate(block) || !climbs && block.compare(Block.LADDER);
     }
 
     /**

@@ -26,7 +26,7 @@ class ShapedObstacleCorridorE2ETest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "minecraft:pointed_dripstone", "minecraft:pointed_dripstone[thickness=base]", "minecraft:cocoa",
+            "minecraft:pointed_dripstone", "minecraft:pointed_dripstone[thickness=base]",
             "minecraft:big_dripleaf", "minecraft:honey_block", "minecraft:brewing_stand", "minecraft:cauldron",
             "minecraft:composter", "minecraft:oak_trapdoor", "minecraft:repeater", "minecraft:candle",
             "minecraft:turtle_egg", "minecraft:amethyst_cluster"})

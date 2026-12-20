@@ -23,9 +23,12 @@ import net.minestom.server.instance.block.Block;
 final class GroundEdges {
     /**
      * Default jump reach when a profile does not raise it. A step is a legal
-     * move up to the taller of this and the profile's own step height.
+     * move up to the taller of this and the profile's own step height. The
+     * follower's jump peaks 1.15 blocks up and has to stay above the landing
+     * long enough to get over it, which a block with a carpet on it allows
+     * and an eighth of a block more does not.
      */
-    private static final double DEFAULT_JUMP_HEIGHT = 1.125;
+    private static final double DEFAULT_JUMP_HEIGHT = 1.0635;
 
     /**
      * How far a clearance probe is held off the surfaces that define it. The
@@ -138,8 +141,18 @@ final class GroundEdges {
         if (!floats && type == TerrainType.WATER) return sinkThroughWater(x, y, z, direct);
         if (type == TerrainType.OPEN) return fallToGround(x, y, z);
         if (ClearanceProbe.partialBarrier(type) && direct == null) return barrier(x, y, z, type);
-        if (direct != null && unsupported(direct, type)) return fallToGround(x, y, z);
+        if (direct != null && unsupported(direct, type)) return throughPanel(fallToGround(x, y, z));
         return direct;
+    }
+
+    /**
+     * Marks a landing reached by falling past a door, a trapdoor or a rail,
+     * so the edge onto it is swept for that panel: the landing's own cells
+     * were classified without it.
+     */
+    private static SearchNode throughPanel(SearchNode landing) {
+        if (landing != null) landing.hasOpenable = true;
+        return landing;
     }
 
     /**
@@ -239,6 +252,7 @@ final class GroundEdges {
      * neighbouring expansion.
      */
     private SearchNode fallToGround(int x, int y, int z) {
+        boolean through = false;
         for (int currentY = y - 1; currentY >= evaluator.minY; currentY--) {
             if (y - currentY > (int) capabilities.maxFallDistance()) {
                 return blocked(x, currentY, z);
@@ -247,8 +261,11 @@ final class GroundEdges {
             TerrainType type = evaluator.type(cell);
             if (type == TerrainType.OPEN) continue;
             if (evaluator.profile.malus(type) < 0) return blocked(x, currentY, z);
-            if (unsupported(cell, type)) continue;
-            return evaluator.accepted(cell);
+            if (unsupported(cell, type)) {
+                through = true;
+                continue;
+            }
+            return through ? throughPanel(evaluator.accepted(cell)) : evaluator.accepted(cell);
         }
         return blocked(x, y, z);
     }

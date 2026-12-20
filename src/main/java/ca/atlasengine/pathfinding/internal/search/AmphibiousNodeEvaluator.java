@@ -98,7 +98,7 @@ final class AmphibiousNodeEvaluator extends GroundNodeEvaluator {
                 return TerrainType.OPEN;
             }
         }
-        return GroundTerrain.classify(blocks, node.x, node.y, node.z, box, profile, true, control,
-                hazards, bodyBlock, supportBelow, node);
+        return GroundTerrain.classify(blocks, node.x, node.y, node.z, box, profile, true,
+                capabilities.climbables().enabled(), control, hazards, bodyBlock, supportBelow, node);
     }
 }

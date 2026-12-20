@@ -216,7 +216,14 @@ class GroundNodeEvaluator extends NodeEvaluator {
             // The heading names the cell being left, which is where a jump needs its head room.
             SearchNode candidate = edges.resolve(
                     x, current.y, z, GroundEdges.LAZY_JUMP, floor, DIAGONAL[first], current.type);
-            if (validDiagonal(candidate) && clearance.cornerClear(current, candidate)
+            // A jump is made against the face of what is jumped onto. Across a
+            // corner there is no face, and with a drop on either side of it
+            // the body slides off into that instead of rising.
+            if (validDiagonal(candidate)
+                    && (floorLevel(candidate) + candidate.rise - floor <= GroundTerrain.STEP_HEIGHT
+                    || floorLevel(sides[first]) >= floor - GroundTerrain.STEP_HEIGHT
+                    && floorLevel(sides[second]) >= floor - GroundTerrain.STEP_HEIGHT)
+                    && clearance.cornerClear(current, candidate)
                     && !clearance.swungPanelBlocks(current, candidate, sides[first], sides[second])) {
                 neighbors.add(candidate);
             }
@@ -330,8 +337,8 @@ class GroundNodeEvaluator extends NodeEvaluator {
 
     TerrainType classify(SearchNode node, Block bodyBlock, Block supportBelow) {
         if (outsideBuildHeight(node)) return TerrainType.BLOCKED;
-        return GroundTerrain.classify(blocks, node.x, node.y, node.z, box, profile, false, control,
-                hazards, bodyBlock, supportBelow, node);
+        return GroundTerrain.classify(blocks, node.x, node.y, node.z, box, profile, false,
+                capabilities.climbables().enabled(), control, hazards, bodyBlock, supportBelow, node);
     }
 
     double floorLevel(int x, int y, int z) {
