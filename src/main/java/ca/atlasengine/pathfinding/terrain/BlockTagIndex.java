@@ -35,6 +35,7 @@ public final class BlockTagIndex {
 
     /** Short-name overload resolving in the {@code minecraft} namespace. */
     public static boolean contains(String tag, Block block) {
+        // A plain get keeps the lookup evaluators make per expanded node lock-free.
         BitSet bits = STRING_CACHE.get(tag);
         if (bits == null) {
             bits = membership(tag);
@@ -52,7 +53,8 @@ public final class BlockTagIndex {
      */
     static BitSet membership(String tag) {
         BitSet bits = new BitSet();
-        RegistryTag<Block> members = Block.staticRegistry().getTag(key(tag));
+        // Key.key resolves a name without a namespace in "minecraft".
+        RegistryTag<Block> members = Block.staticRegistry().getTag(Key.key(tag));
         if (members == null) return bits;
         for (RegistryKey<Block> member : members) {
             Block block = Block.staticRegistry().get(member);
@@ -60,9 +62,5 @@ public final class BlockTagIndex {
             if (block != null) bits.set(block.id());
         }
         return bits;
-    }
-
-    private static Key key(String tag) {
-        return tag.indexOf(':') < 0 ? Key.key("minecraft", tag) : Key.key(tag);
     }
 }

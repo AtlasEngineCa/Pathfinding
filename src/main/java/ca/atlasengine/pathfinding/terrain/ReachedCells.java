@@ -13,8 +13,7 @@ import net.minestom.server.coordinate.Point;
  * the only definition under which the planner's view and follower's writes
  * cover the same blocks.</p>
  */
-public record ReachedCells(int minX, int minY, int minZ,
-                           int maxX, int maxY, int maxZ) {
+public record ReachedCells(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
     public static ReachedCells at(Point waypoint, BoundingBox box) {
         if (waypoint == null) throw new IllegalArgumentException("waypoint");
         if (box == null) throw new IllegalArgumentException("box");
@@ -28,8 +27,7 @@ public record ReachedCells(int minX, int minY, int minZ,
     }
 
     public boolean contains(int x, int y, int z) {
-        return x >= minX && x <= maxX && y >= minY && y <= maxY
-                && z >= minZ && z <= maxZ;
+        return x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ;
     }
 
     private static int cell(double coordinate) {

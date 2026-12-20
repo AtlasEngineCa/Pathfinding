@@ -1,11 +1,9 @@
 package ca.atlasengine.pathfinding.internal.search;
 
-import ca.atlasengine.pathfinding.internal.Footprint;
 import ca.atlasengine.pathfinding.internal.JumpArc;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
-import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.instance.block.Block;
@@ -22,12 +20,11 @@ final class PlatformJumpSupport {
     private final GroundNodeEvaluator evaluator;
     private final PlatformJumpCapabilities capabilities;
     private final BooleanSupplier sampleBudget;
-    private int cachedArcHorizontal = -1;
+    private int cachedArcHorizontalSquared = -1;
     private int cachedArcDy;
     private float cachedArcLength;
 
-    PlatformJumpSupport(GroundNodeEvaluator evaluator,
-                        PlatformJumpCapabilities capabilities) {
+    PlatformJumpSupport(GroundNodeEvaluator evaluator, PlatformJumpCapabilities capabilities) {
         this.evaluator = evaluator;
         this.capabilities = capabilities;
         this.sampleBudget = () -> {
@@ -43,26 +40,20 @@ final class PlatformJumpSupport {
                 || !fullSupport(current.x, current.y, current.z, false)) {
             return;
         }
-        int maximumDistance = (int) Math.floor(
-                capabilities.maxHorizontalDistance());
+        int maximumDistance = (int) Math.floor(capabilities.maxHorizontalDistance());
         int maximumRise = (int) Math.floor(capabilities.maxRise());
         int maximumDrop = (int) Math.floor(capabilities.maxDrop());
         int top = (int) Math.min((long) current.y + maximumRise, evaluator.maxY + 1L);
         int bottom = (int) Math.max((long) current.y - maximumDrop, evaluator.minY);
         Point fromWaypoint = null;
-        for (GroundNodeEvaluator.Direction direction
-                : GroundNodeEvaluator.CARDINAL) {
+        for (GroundNodeEvaluator.Direction direction : GroundNodeEvaluator.CARDINAL) {
             // Jump edges are for cells the mob cannot stand in. If the
             // immediate cell has an ordinary ground/step edge, stairs,
             // slabs, carpets, and flat terrain remain normal movement.
-            for (int distance = 2;
-                 distance <= maximumDistance; distance++) {
+            for (int distance = 2; distance <= maximumDistance; distance++) {
                 if (evaluator.interrupted()) return;
-                int precedingX =
-                        current.x + direction.x() * (distance - 1);
-                int precedingZ =
-                        current.z + direction.z() * (distance - 1);
-                if (!unwalkable(precedingX, current.y, precedingZ)) {
+                if (!unwalkable(current.x + direction.x() * (distance - 1), current.y,
+                        current.z + direction.z() * (distance - 1))) {
                     break;
                 }
                 int x = current.x + direction.x() * distance;
@@ -81,10 +72,7 @@ final class PlatformJumpSupport {
                     landing = candidate;
                     break;
                 }
-                if (landing != null && !landing.settled
-                        && !result.contains(landing)) {
-                    result.add(landing);
-                }
+                if (landing != null && !landing.settled && !result.contains(landing)) result.add(landing);
             }
         }
     }
@@ -102,39 +90,23 @@ final class PlatformJumpSupport {
      */
     private boolean unwalkable(int x, int y, int z) {
         TerrainType type = evaluator.type(x, y, z);
-        if (type == TerrainType.OPEN
-                || evaluator.profile.malus(type) < 0) return true;
-        BoundingBox box = evaluator.box;
-        return (Footprint.width(box) > 1
-                || Footprint.depth(box) > 1)
-                && !fullSupport(x, y, z, false);
+        if (type == TerrainType.OPEN || evaluator.profile.malus(type) < 0) return true;
+        return (evaluator.width > 1 || evaluator.depth > 1) && !fullSupport(x, y, z, false);
     }
 
     /**
      * @param opened whether the follower opens this node's own footprint,
      *               which is the cell range swept below
      */
-    private boolean fullSupport(int nodeX, int nodeY, int nodeZ,
-                                boolean opened) {
-        BoundingBox box = evaluator.box;
-        int width = Footprint.width(box);
-        int depth = Footprint.depth(box);
-        for (int x = nodeX; x < nodeX + width; x++) {
-            for (int z = nodeZ; z < nodeZ + depth; z++) {
-                Block bodyCell = evaluator.blocks.getBlock(
-                        x, nodeY, z,
-                        Block.Getter.Condition.TYPE);
-                if (!bodyCellClear(bodyCell, opened)) {
+    private boolean fullSupport(int nodeX, int nodeY, int nodeZ, boolean opened) {
+        Block.Getter blocks = evaluator.blocks;
+        for (int x = nodeX; x < nodeX + evaluator.width; x++) {
+            for (int z = nodeZ; z < nodeZ + evaluator.depth; z++) {
+                if (!bodyCellClear(blocks.getBlock(x, nodeY, z, Block.Getter.Condition.TYPE), opened)) {
                     return false;
                 }
-                Block support = evaluator.blocks.getBlock(
-                        x, nodeY - 1, z,
-                        Block.Getter.Condition.TYPE);
-                var shape = support.collisionShape();
-                if (shape.relativeEnd().y() < 1
-                        || !shape.isFaceFull(BlockFace.TOP)) {
-                    return false;
-                }
+                var support = blocks.getBlock(x, nodeY - 1, z, Block.Getter.Condition.TYPE).collisionShape();
+                if (support.relativeEnd().y() < 1 || !support.isFaceFull(BlockFace.TOP)) return false;
             }
         }
         return true;
@@ -148,20 +120,15 @@ final class PlatformJumpSupport {
      * profile that opens nothing reads exactly what it always did.
      */
     private boolean bodyCellClear(Block block, boolean opened) {
-        if (block.collisionShape().relativeEnd().y() <= 0) {
-            return true;
-        }
+        if (block.collisionShape().relativeEnd().y() <= 0) return true;
         return opened && evaluator.profile.canPassDoors()
-                && evaluator.profile.blockManipulation().manipulates(
-                        BlockTraversalData.openableFamily(block));
+                && evaluator.profile.blockManipulation().manipulates(BlockTraversalData.openableFamily(block));
     }
 
     private static boolean landingType(TerrainType type) {
         return switch (type) {
-            case WALKABLE, WALKABLE_DOOR, RAIL,
-                 FIRE_IN_NEIGHBOR, DAMAGING_IN_NEIGHBOR,
-                 WATER_BORDER, DAMAGE_CAUTIOUS,
-                 ON_TOP_OF_TRAPDOOR, ON_TOP_OF_POWDER_SNOW -> true;
+            case WALKABLE, WALKABLE_DOOR, RAIL, FIRE_IN_NEIGHBOR, DAMAGING_IN_NEIGHBOR,
+                 WATER_BORDER, DAMAGE_CAUTIOUS, ON_TOP_OF_TRAPDOOR, ON_TOP_OF_POWDER_SNOW -> true;
             default -> false;
         };
     }
@@ -173,65 +140,40 @@ final class PlatformJumpSupport {
         double rise = to.y() - from.y(), clearance = capabilities.apexClearance();
         double headroom = evaluator.maxY + 1.0 - from.y() - evaluator.box.maxY();
         if (JumpArc.peak(rise, clearance) + JumpArc.headroom(rise, clearance) > headroom) return false;
-        return JumpArc.clear(openedLanding(to), evaluator.box, from, to, clearance, sampleBudget);
+        // The landing footprint is read in the states BlockManipulator opens
+        // it into. A profile that opens nothing gets the world itself.
+        Block.Getter openedLanding = evaluator.profile.openedFootprintView(evaluator.blocks, to, evaluator.box);
+        return JumpArc.clear(openedLanding, evaluator.box, from, to, clearance, sampleBudget);
     }
 
     private Point waypoint(SearchNode node) {
-        BoundingBox box = evaluator.box;
-        return new Vec(
-                node.x + Footprint.width(box) * 0.5,
-                evaluator.waypointY(node.x, node.y, node.z),
-                node.z + Footprint.depth(box) * 0.5);
+        return new Vec(node.x + evaluator.width * 0.5, evaluator.waypointY(node.x, node.y, node.z),
+                node.z + evaluator.depth * 0.5);
     }
 
-    /**
-     * The landing footprint in the states {@code BlockManipulator} opens it
-     * into, over the same cells and by the same predicate it uses. A profile
-     * that opens nothing gets the world itself.
-     */
-    private Block.Getter openedLanding(Point waypoint) {
-        return evaluator.profile.openedFootprintView(
-                evaluator.blocks, waypoint, evaluator.box);
-    }
-
+    /** Edge cost of a jump. One search prices the same few jump shapes over and over, so the last is kept. */
     float arcLength(int dx, int dy, int dz) {
-        if (dx == 0 || dz == 0) {
-            int horizontal = Math.abs(dx) + Math.abs(dz);
-            if (horizontal == cachedArcHorizontal && dy == cachedArcDy) {
-                return cachedArcLength;
-            }
-            float length = arcLength(horizontal, dy, 0, capabilities.apexClearance());
-            cachedArcHorizontal = horizontal;
+        int horizontalSquared = dx * dx + dz * dz;
+        if (horizontalSquared != cachedArcHorizontalSquared || dy != cachedArcDy) {
+            cachedArcLength = arcLength(Math.sqrt(horizontalSquared), dy, capabilities.apexClearance());
+            cachedArcHorizontalSquared = horizontalSquared;
             cachedArcDy = dy;
-            cachedArcLength = length;
-            return length;
         }
-        return arcLength(dx, dy, dz, capabilities.apexClearance());
+        return cachedArcLength;
     }
 
-    static float arcLength(
-            double dx, double dy, double dz, double apexClearance) {
-        double horizontal = Math.hypot(dx, dz);
-        int samples = Math.max(
-                8, (int) Math.ceil(horizontal * 16));
+    /** Polyline length of a chord over {@code horizontal} blocks bowed upward by the apex clearance. */
+    static float arcLength(double horizontal, double dy, double apexClearance) {
+        int samples = Math.max(8, (int) Math.ceil(horizontal * 16));
         double length = 0;
-        double previousX = 0;
         double previousY = 0;
-        double previousZ = 0;
         for (int sample = 1; sample <= samples; sample++) {
             double t = (double) sample / samples;
-            double x = dx * t;
-            double y = dy * t
-                    + 4 * apexClearance * t * (1 - t);
-            double z = dz * t;
-            double stepX = x - previousX;
+            double y = dy * t + 4 * apexClearance * t * (1 - t);
+            double stepX = horizontal / samples;
             double stepY = y - previousY;
-            double stepZ = z - previousZ;
-            length += Math.sqrt(
-                    stepX * stepX + stepY * stepY + stepZ * stepZ);
-            previousX = x;
+            length += Math.sqrt(stepX * stepX + stepY * stepY);
             previousY = y;
-            previousZ = z;
         }
         return (float) length;
     }

@@ -34,9 +34,8 @@ public record NavigationPlan(
         PathStop stop
 ) {
     public NavigationPlan {
-        if (start == null || target == null || boundingBox == null
-                || profile == null || status == null || nodes == null
-                || nodeCosts == null
+        if (start == null || target == null || boundingBox == null || profile == null
+                || status == null || nodes == null || nodeCosts == null
                 || visitedNodes < 0 || examinedNeighbors < 0
                 || (!nodeCosts.isEmpty() && nodeCosts.size() != nodes.size())) {
             throw new IllegalArgumentException("invalid navigation plan");
@@ -53,32 +52,24 @@ public record NavigationPlan(
     }
 
     /** Keeps the route, its work counters, and its per-cell charged costs. */
-    public NavigationPlan(Point start, Point target, BoundingBox boundingBox,
-                          NavigationProfile profile, PathStatus status,
-                          List<PathNode> nodes, int visitedNodes,
-                          int examinedNeighbors,
-                          List<PathNodeCost> nodeCosts) {
-        this(start, target, boundingBox, profile, status, nodes, visitedNodes,
-                examinedNeighbors, nodeCosts,
-                status == PathStatus.FOUND ? PathStop.REACHED
-                        : PathStop.NOT_SEARCHED);
+    public NavigationPlan(Point start, Point target, BoundingBox boundingBox, NavigationProfile profile,
+                          PathStatus status, List<PathNode> nodes, int visitedNodes,
+                          int examinedNeighbors, List<PathNodeCost> nodeCosts) {
+        this(start, target, boundingBox, profile, status, nodes, visitedNodes, examinedNeighbors,
+                nodeCosts, status == PathStatus.FOUND ? PathStop.REACHED : PathStop.NOT_SEARCHED);
     }
 
-    public static NavigationPlan from(
-            NavigationRequest request, PathResult result) {
+    public static NavigationPlan from(NavigationRequest request, PathResult result) {
         if (request == null || result == null) {
             throw new IllegalArgumentException("request and result");
         }
-        return new NavigationPlan(
-                request.start(), request.target(), request.boundingBox(),
-                request.profile(), result.status(), result.nodes(),
-                result.visitedNodes(), result.examinedNeighbors(),
-                result.nodeCosts(), result.stop());
+        return new NavigationPlan(request.start(), request.target(), request.boundingBox(),
+                request.profile(), result.status(), result.nodes(), result.visitedNodes(),
+                result.examinedNeighbors(), result.nodeCosts(), result.stop());
     }
 
     public boolean usable() {
-        return (status == PathStatus.FOUND || status == PathStatus.PARTIAL)
-                && !nodes.isEmpty();
+        return (status == PathStatus.FOUND || status == PathStatus.PARTIAL) && !nodes.isEmpty();
     }
 
     /**
@@ -88,8 +79,7 @@ public record NavigationPlan(
      */
     public NavigationPlan withTarget(Point newTarget) {
         if (target.equals(newTarget)) return this;
-        return new NavigationPlan(
-                start, newTarget, boundingBox, profile, status, nodes,
+        return new NavigationPlan(start, newTarget, boundingBox, profile, status, nodes,
                 visitedNodes, examinedNeighbors, nodeCosts, stop);
     }
 
@@ -106,7 +96,6 @@ public record NavigationPlan(
      * ca.atlasengine.pathfinding.search.EntityPathfinder} result for the same request.
      */
     public PathResult result() {
-        return new PathResult(status, nodes, visitedNodes,
-                examinedNeighbors, nodeCosts, stop);
+        return new PathResult(status, nodes, visitedNodes, examinedNeighbors, nodeCosts, stop);
     }
 }

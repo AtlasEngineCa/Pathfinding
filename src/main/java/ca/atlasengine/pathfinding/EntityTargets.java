@@ -1,6 +1,7 @@
 package ca.atlasengine.pathfinding;
 
 import net.minestom.server.collision.BoundingBox;
+import net.minestom.server.coordinate.CoordConversion;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
@@ -34,20 +35,23 @@ public final class EntityTargets {
         BoundingBox box = entity.getBoundingBox();
         double feet = position.y() + box.minY();
         int supportY = (int) Math.floor(feet - CONTACT_EPSILON);
-        int minX = cell(position.x() + box.minX() + CONTACT_EPSILON);
-        int maxX = cell(position.x() + box.maxX() - CONTACT_EPSILON);
-        int minZ = cell(position.z() + box.minZ() + CONTACT_EPSILON);
-        int maxZ = cell(position.z() + box.maxZ() - CONTACT_EPSILON);
+        int minX = (int) Math.floor(position.x() + box.minX() + CONTACT_EPSILON);
+        int maxX = (int) Math.floor(position.x() + box.maxX() - CONTACT_EPSILON);
+        int minZ = (int) Math.floor(position.z() + box.minZ() + CONTACT_EPSILON);
+        int maxZ = (int) Math.floor(position.z() + box.maxZ() - CONTACT_EPSILON);
 
         int selectedX = position.blockX();
         int selectedZ = position.blockZ();
         double selectedDistance = Double.POSITIVE_INFINITY;
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
-                Block support = instance.getBlock(
-                        x, supportY, z, Block.Getter.Condition.TYPE);
-                double top = supportY
-                        + support.collisionShape().relativeEnd().y();
+                // A footprint at the edge of the loaded area overhangs chunks that cannot be read.
+                if (!instance.isChunkLoaded(
+                        CoordConversion.globalToChunk(x), CoordConversion.globalToChunk(z))) {
+                    continue;
+                }
+                Block support = instance.getBlock(x, supportY, z, Block.Getter.Condition.TYPE);
+                double top = supportY + support.collisionShape().relativeEnd().y();
                 if (top <= supportY || Math.abs(top - feet) > 0.05) continue;
                 double dx = x + 0.5 - position.x();
                 double dz = z + 0.5 - position.z();
@@ -60,11 +64,6 @@ public final class EntityTargets {
             }
         }
         return Double.isFinite(selectedDistance)
-                ? new Vec(selectedX + 0.5, position.y(), selectedZ + 0.5)
-                : position;
-    }
-
-    private static int cell(double coordinate) {
-        return (int) Math.floor(coordinate);
+                ? new Vec(selectedX + 0.5, position.y(), selectedZ + 0.5) : position;
     }
 }

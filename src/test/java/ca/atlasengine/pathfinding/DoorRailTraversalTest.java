@@ -114,15 +114,16 @@ class DoorRailTraversalTest {
     }
 
     @Test
-    void ironDoorStaysImpassableForEveryConfiguredFamily() {
+    void ironDoorOpensOnlyForAProfileGivenTheIronFamily() {
         TestWorld iron = corridor();
         installDoor(iron, 2, Block.IRON_DOOR);
 
-        PathResult result = find(iron, manipulating(
-                BlockManipulationCapabilities.of(
-                        OpenableBlockFamily.values())), START);
+        PathResult byHand = find(iron, manipulating(BlockManipulationCapabilities.of(
+                OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR, OpenableBlockFamily.FENCE_GATE)), START);
+        PathResult everything = find(iron, manipulating(BlockManipulationCapabilities.EVERYTHING), START);
 
-        assertFalse(result.found(), "iron doors are never hand-openable");
+        assertFalse(byHand.found(), "no hand-openable family covers an iron door");
+        assertTrue(everything.found(), everything::toString);
     }
 
     private PathResult find(TestWorld world, EntityType type, Pos start) {

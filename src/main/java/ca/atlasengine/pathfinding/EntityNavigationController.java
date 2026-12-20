@@ -67,11 +67,12 @@ public class EntityNavigationController implements AutoCloseable {
     /** Submission priority of a replan that leaves the entity with no route. */
     private static final int ROUTELESS_PRIORITY = 100;
     private static final int REPLAN_PRIORITY = 10;
+    /** Ticks a jump takes to come back down, before which the same waypoint earns no second one. */
+    private static final int GROUND_IMPULSE_INTERVAL_TICKS = 15;
     private static final WalkMovementExecutor WALK = new WalkMovementExecutor();
     private static final ClimbMovementExecutor CLIMB = new ClimbMovementExecutor();
     private static final MovementExecutor VOLUME = new VolumeMovementExecutor();
-    private static final MovementExecutor PLATFORM_JUMP =
-            new PlatformJumpMovementExecutor();
+    private static final MovementExecutor PLATFORM_JUMP = new PlatformJumpMovementExecutor();
 
     private final Entity entity;
     private final NavigationRequestFactory requests;
@@ -109,6 +110,7 @@ public class EntityNavigationController implements AutoCloseable {
     private boolean pathTruncatedForSun;
     private int lastSubmitTick = -1;
     private int planningStartTick = -1;
+    /** Tick before which shed work is not resubmitted, or zero when no shed search awaits its retry. */
     private int shedBackoffUntilTick;
     private boolean replanRequested;
     private boolean spliceSuppressed;
@@ -122,7 +124,10 @@ public class EntityNavigationController implements AutoCloseable {
     private double activePlatformJumpSpeed;
     private int platformJumpAlignmentNode = -1;
     private int platformJumpAlignmentTicks;
+    /** The route a widened search set aside, put back if that search finds nothing better. */
+    private List<PathNode> routeBeforeWidening;
     private int lastGroundImpulseNode = -1;
+    private int lastGroundImpulseTick;
     /** Set from any thread by {@link #blockChanged}, consumed by tick(). */
     private final AtomicBoolean blockChangePending = new AtomicBoolean();
 
@@ -135,19 +140,13 @@ public class EntityNavigationController implements AutoCloseable {
      *                              entity's live metadata for every search
      *                              rather than keep {@code profile}
      */
-    EntityNavigationController(Entity entity,
-                               NavigationMetrics metrics,
-                               NavigationProfile profile,
-                               double movementPerTick,
-                               boolean refreshBuiltinProfile,
+    EntityNavigationController(Entity entity, NavigationMetrics metrics, NavigationProfile profile,
+                               double movementPerTick, boolean refreshBuiltinProfile,
                                MovementExecutionMode movementExecutionMode, int reachRange,
-                               RandomGenerator startNodeRandom,
-                               ControllerRequestSubmitter submitter,
+                               RandomGenerator startNodeRandom, ControllerRequestSubmitter submitter,
                                ControllerSchedulingOptions schedulingOptions) {
-        if (entity == null || metrics == null || profile == null
-                || movementExecutionMode == null
-                || startNodeRandom == null || submitter == null
-                || schedulingOptions == null
+        if (entity == null || metrics == null || profile == null || movementExecutionMode == null
+                || startNodeRandom == null || submitter == null || schedulingOptions == null
                 || !Double.isFinite(movementPerTick) || movementPerTick <= 0) {
             throw new IllegalArgumentException("invalid controller arguments");
         }
@@ -163,8 +162,7 @@ public class EntityNavigationController implements AutoCloseable {
         this.navigationProfile = profile;
         this.activeNavigationProfile = profile;
         this.movementPerTick = movementPerTick;
-        this.wallClimberFallback =
-                profile.mode() == NavigationMode.WALL_CLIMBER;
+        this.wallClimberFallback = profile.mode() == NavigationMode.WALL_CLIMBER;
     }
 
     public void moveTo(Point newTarget) {
@@ -187,15 +185,12 @@ public class EntityNavigationController implements AutoCloseable {
      * Plans using both dynamic world influences and immutable, request-scoped
      * changes to the entity's normal terrain costs or capabilities.
      */
-    public void moveTo(Point newTarget, List<NavigationInfluence> influences,
-                       NavigationModifiers modifiers) {
+    public void moveTo(Point newTarget, List<NavigationInfluence> influences, NavigationModifiers modifiers) {
         if (newTarget != null && !Points.finite(newTarget)) {
             throw new IllegalArgumentException("target coordinates must be finite");
         }
-        Instance instance = entity.getInstance();
-        if (instance == null || newTarget == null || influences == null
-                || influences.stream().anyMatch(Objects::isNull)
-                || modifiers == null) {
+        if (entity.getInstance() == null || newTarget == null || influences == null
+                || influences.stream().anyMatch(Objects::isNull) || modifiers == null) {
             transition(NavigationState.FAILED);
             return;
         }
@@ -206,10 +201,7 @@ public class EntityNavigationController implements AutoCloseable {
         // can still be followed is kept until its replacement lands, so
         // retargeting every tick never leaves the entity standing still.
         if (routeExhausted()) {
-            resetRoute();
-            dropRoute();
-            stopDrivenMotion();
-            transition(NavigationState.COMPUTING);
+            abandonRoute();
         } else {
             replanner.reset(entity.getPosition().distance(target));
         }
@@ -230,8 +222,8 @@ public class EntityNavigationController implements AutoCloseable {
             throw new IllegalArgumentException("plan bounding box does not match entity");
         }
         observeSearchLanding();
-        PathPostProcessor.Result processed = PathPostProcessor.process(entity.getInstance(),
-                plan.profile(), entity.getPosition(), plan.nodes());
+        PathPostProcessor.Result processed = PathPostProcessor.process(
+                entity.getInstance(), plan.profile(), entity.getPosition(), plan.nodes());
         // A plan that starts on the route already being followed needs no
         // start tolerance at all: its first node is one the entity walks
         // through, so the seam is exact rather than approximate.
@@ -243,14 +235,12 @@ public class EntityNavigationController implements AutoCloseable {
             splicer.disarm();
             if (entity.getPosition().distance(plan.start()) > startTolerance()) {
                 metrics.planTooStaleToFollow();
-                throw new IllegalArgumentException(
-                        "entity is too far from plan start");
+                throw new IllegalArgumentException("entity is too far from plan start");
             }
         }
         cancelPending();
         plannedBox = plan.boundingBox();
-        beginNavigation(plan.target(), List.of(), NavigationModifiers.NONE,
-                plan.profile());
+        beginNavigation(plan.target(), List.of(), NavigationModifiers.NONE, plan.profile());
         routeStop = plan.stop();
         generation++;
         if (!spliced) {
@@ -260,17 +250,14 @@ public class EntityNavigationController implements AutoCloseable {
             // as sun-truncated.
             resetRoute();
         }
-        transition(plan.status() == PathStatus.FOUND
-                ? NavigationState.FOLLOWING : NavigationState.PARTIAL);
+        transition(followState(plan.status()));
     }
 
     /**
      * Initializes a new intent before its computed or replayed route is installed.
      */
-    private void beginNavigation(Point newTarget,
-                                 List<NavigationInfluence> influences,
-                                 NavigationModifiers modifiers,
-                                 NavigationProfile profile) {
+    private void beginNavigation(Point newTarget, List<NavigationInfluence> influences,
+                                 NavigationModifiers modifiers, NavigationProfile profile) {
         target = newTarget;
         // Judged before the profile changes, against the one being left.
         travelRequired = !goalReached();
@@ -292,14 +279,11 @@ public class EntityNavigationController implements AutoCloseable {
         plannedBox = null;
         cancelPending();
         splicer.disarm();
-        dropRoute();
-        resetRoute();
         targetUnreachable = false;
         unreachableRecorded = false;
         waypointRecoveryAttempted = false;
         partialContinuationPrefetched = false;
-        transition(NavigationState.COMPUTING);
-        stopDrivenMotion();
+        abandonRoute();
     }
 
     private void cancelPending() {
@@ -333,14 +317,17 @@ public class EntityNavigationController implements AutoCloseable {
             return new RouteBounds(route, minX, maxX, minY, maxY, minZ, maxZ);
         }
 
+        /** Whether a block is clear of the box swept from {@code position} along the whole route. */
         boolean misses(int x, int y, int z, Point position, BoundingBox box, double apex) {
-            return outside(x, Math.min(minX, position.x()) + box.minX(), Math.max(maxX, position.x()) + box.maxX())
-                    || outside(z, Math.min(minZ, position.z()) + box.minZ(), Math.max(maxZ, position.z()) + box.maxZ())
-                    || outside(y, Math.min(minY, position.y()) + box.minY(), Math.max(maxY, position.y()) + (box.maxY() + apex));
+            return outside(x, minX, maxX, position.x(), box.minX(), box.maxX())
+                    || outside(z, minZ, maxZ, position.z(), box.minZ(), box.maxZ())
+                    || outside(y, minY, maxY, position.y(), box.minY(), box.maxY() + apex);
         }
 
-        private static boolean outside(int block, double low, double high) {
-            return block + 2.0 <= low || block - 1.0 >= high;
+        private static boolean outside(int block, double min, double max, double position,
+                                       double boxLow, double boxHigh) {
+            return block + 2.0 <= Math.min(min, position) + boxLow
+                    || block - 1.0 >= Math.max(max, position) + boxHigh;
         }
     }
 
@@ -349,11 +336,23 @@ public class EntityNavigationController implements AutoCloseable {
         nodeIndex = 0;
     }
 
-    private void resetRoute() {
+    /** Empties the route and stops the motion it was driving, leaving a search as the only way on. */
+    private void abandonRoute() {
+        dropRoute();
+        resetRoute();
+        stopDrivenMotion();
+        transition(NavigationState.COMPUTING);
+    }
+
+    private void resetWaypoint() {
         progress.resetWaypoint();
         activePlatformJumpNode = -1;
         activePlatformJumpSpeed = 0;
         platformJumpAlignmentNode = -1;
+    }
+
+    private void resetRoute() {
+        resetWaypoint();
         lastGroundImpulseNode = -1;
         pathTruncatedForSun = false;
         replanner.reset(entity.getPosition().distance(target));
@@ -377,7 +376,7 @@ public class EntityNavigationController implements AutoCloseable {
             recomputePath(RouteReplanEvent.Reason.BOUNDING_BOX_CHANGED);
         }
         acceptPending();
-        if (replanRequested) recomputePath(RouteReplanEvent.Reason.SHED_RETRY);
+        if (replanRequested) retryDeferredReplan();
         // Closing runs before the route is followed and outside it, so a
         // manipulated block is still restored once the route ends.
         manipulator.closeBehind(entity.getInstance(),
@@ -403,7 +402,14 @@ public class EntityNavigationController implements AutoCloseable {
         // stalled, so the watchdog must not relabel it as one.
         if (progress.stalled(entity.getPosition(), tick)
                 && state != NavigationState.COMPUTING && !targetUnreachable) {
-            transition(NavigationState.STUCK);
+            // A wall climber pushing past the end of the best route there is
+            // has not lost its way: the target is somewhere it cannot go.
+            if (wallClimberFallback && state == NavigationState.PARTIAL && routeExhausted()) {
+                recordTerminalPartial();
+                stopDrivenMotion();
+            } else {
+                transition(NavigationState.STUCK);
+            }
         }
     }
 
@@ -417,27 +423,56 @@ public class EntityNavigationController implements AutoCloseable {
         recomputePath(RouteReplanEvent.Reason.REQUESTED);
     }
 
+    /**
+     * Announces a replan and submits its search, unless the search in flight
+     * or a shed backoff makes it wait for {@link #retryDeferredReplan()}.
+     */
     private void recomputePath(RouteReplanEvent.Reason reason) {
         if (target == null) return;
         if (bodyChanged()) discardRouteForPreviousBody();
         replanRequested = true;
+        announceReplan(reason);
+        if (searchSettledOrAbandoned()) submitSearch();
+    }
+
+    /**
+     * Submits a replan that had to wait. The request itself was announced
+     * when it was made, so all this announces is what the wait added: that
+     * shed work is being retried, or that the search waited on is presumed
+     * lost and is being replaced.
+     */
+    private void retryDeferredReplan() {
+        if (bodyChanged()) discardRouteForPreviousBody();
+        if (!searchSettledOrAbandoned()) return;
+        if (pending != null) {
+            announceReplan(RouteReplanEvent.Reason.SEARCH_STALLED);
+        } else if (shedBackoffUntilTick > 0) {
+            announceReplan(RouteReplanEvent.Reason.SHED_RETRY);
+        }
+        submitSearch();
+    }
+
+    private void announceReplan(RouteReplanEvent.Reason reason) {
         emit(RouteReplanEvent.class, () -> new RouteReplanEvent(this, reason));
-        if (target == null || !searchSettledOrAbandoned()) return;
+    }
+
+    private void submitSearch() {
+        // A listener told of the replan may have stopped the navigation.
         Point destination = target;
+        if (destination == null) return;
         Instance instance = entity.getInstance();
         if (instance == null) {
             transition(NavigationState.FAILED);
             return;
         }
         lastSubmitTick = tick;
+        shedBackoffUntilTick = 0;
         replanRequested = false;
-        activeNavigationProfile = snapshotDynamicTerrain(
-                activeModifiers.applyTo(currentBaseProfile()));
+        activeNavigationProfile = snapshotDynamicTerrain(activeModifiers.applyTo(currentBaseProfile()));
         generation++;
         replanner.beginSegment(entity.getPosition().distance(destination));
-        NavigationRequest request = requests.build(activeNavigationProfile,
-                instance, planningStart(destination), destination,
-                entity.getBoundingBox(), activeInfluences,
+        NavigationRequest request = requests.build(activeNavigationProfile, instance,
+                planningStart(destination), destination, entity.getBoundingBox(), activeInfluences,
                 replanner.searchRangeMultiplier(), geometry.isEntityInWater());
         searchArea = request;
         plannedBox = request.boundingBox();
@@ -456,8 +491,7 @@ public class EntityNavigationController implements AutoCloseable {
     private boolean searchSettledOrAbandoned() {
         if (tick <= lastSubmitTick || tick < shedBackoffUntilTick) return false;
         return pending == null || SearchLatency.abandoned(
-                tick - lastSubmitTick,
-                schedulingOptions.minimumSearchStallTicks(), metrics);
+                tick - lastSubmitTick, schedulingOptions.minimumSearchStallTicks(), metrics);
     }
 
     /**
@@ -486,12 +520,11 @@ public class EntityNavigationController implements AutoCloseable {
         }
         if (routeExhausted() || destination == null) return position;
         int latencyTicks = observedLatencyTicks();
-        if (!RouteSplicer.worthSplicing(
-                latencyTicks, movementPerTick, startTolerance())) {
+        if (!RouteSplicer.worthSplicing(latencyTicks, movementPerTick, startTolerance())) {
             return position;
         }
-        Point splice = splicer.arm(nodes, nodeIndex, position, destination,
-                movementPerTick, latencyTicks, tick);
+        Point splice = splicer.arm(
+                nodes, nodeIndex, position, destination, movementPerTick, latencyTicks, tick);
         return splice == null ? position : splice;
     }
 
@@ -501,8 +534,8 @@ public class EntityNavigationController implements AutoCloseable {
      * search is submitted, so following costs nothing.
      */
     private int observedLatencyTicks() {
-        return splicer.expectedLatencyTicks((int) SearchLatency.ticks(
-                metrics.searchLatencyPercentileMicros(0.90)));
+        return splicer.expectedLatencyTicks(
+                (int) SearchLatency.ticks(metrics.searchLatencyPercentileMicros(0.90)));
     }
 
     /** Records how many ticks the route just applied spent in flight. */
@@ -522,25 +555,22 @@ public class EntityNavigationController implements AutoCloseable {
         RouteSplicer.Join join = splicer.join(nodes, nodeIndex, landed, tick);
         if (join == null) return false;
         int joinedIndex = nodeIndex - join.offset();
-        Point trackingPosition = entity.getPosition();
+        if (joinedIndex < 0 || joinedIndex >= join.nodes().size()) return false;
+        Point position = entity.getPosition();
+        Point waypoint = join.nodes().get(joinedIndex).asVec();
         // The follower can physically shortcut beyond an armed seam without
         // consuming every graph waypoint leading to it. In that case index
         // rebasing is arithmetically valid but the retained current waypoint
         // lies behind the entity, sometimes across the wall it just passed.
         // Refuse that stale prefix and let adoption request a route from the
         // entity's live position instead of steering backwards into it.
-        if (joinedIndex < 0 || joinedIndex >= join.nodes().size()
-                || trackingPosition.distance(
-                join.nodes().get(joinedIndex).asVec()) > startTolerance()
-                || !geometry.canSweepTo(trackingPosition,
-                join.nodes().get(joinedIndex).asVec())) {
+        if (position.distance(waypoint) > startTolerance() || !geometry.canSweepTo(position, waypoint)) {
             return false;
         }
         installNodes(join.nodes());
         nodeIndex = joinedIndex;
         activePlatformJumpNode = rebase(activePlatformJumpNode, join.offset());
-        platformJumpAlignmentNode =
-                rebase(platformJumpAlignmentNode, join.offset());
+        platformJumpAlignmentNode = rebase(platformJumpAlignmentNode, join.offset());
         lastGroundImpulseNode = rebase(lastGroundImpulseNode, join.offset());
         pathTruncatedForSun = truncatedForSun;
         // Neither watchdog is reset: the entity is still walking toward the
@@ -560,8 +590,8 @@ public class EntityNavigationController implements AutoCloseable {
     }
 
     private boolean startsWithinTolerance(List<PathNode> route) {
-        return !route.isEmpty() && entity.getPosition().distance(
-                route.getFirst().asVec()) <= startTolerance();
+        return !route.isEmpty()
+                && entity.getPosition().distance(route.getFirst().asVec()) <= startTolerance();
     }
 
     /**
@@ -599,7 +629,8 @@ public class EntityNavigationController implements AutoCloseable {
      * on by the next {@link #tick()}, which is also where its event fires.
      */
     void blockChanged(Instance instance, Point changedBlock) {
-        if (!blockChangePending.get() && entity.getInstance() == instance && routeMayCross(changedBlock)) {
+        if (!blockChangePending.get() && entity.getInstance() == instance
+                && routeMayCross(changedBlock)) {
             blockChangePending.set(true);
         }
     }
@@ -667,8 +698,7 @@ public class EntityNavigationController implements AutoCloseable {
         double offsetX = (x - fromX) + 0.5 - (box.minX() + box.maxX()) * 0.5;
         double offsetZ = (z - fromZ) + 0.5 - (box.minZ() + box.maxZ()) * 0.5;
         // Each half-extent includes half the edited block and one neighboring block.
-        double reach = Math.abs(dz) * (box.width() * 0.5 + 1.5)
-                + Math.abs(dx) * (box.depth() * 0.5 + 1.5);
+        double reach = Math.abs(dz) * (box.width() * 0.5 + 1.5) + Math.abs(dx) * (box.depth() * 0.5 + 1.5);
         return Math.abs(dx * offsetZ - dz * offsetX) <= reach;
     }
 
@@ -692,10 +722,6 @@ public class EntityNavigationController implements AutoCloseable {
         if (pending == null || !pending.isDone()) return;
         CompletableFuture<PathResult> completed = pending;
         pending = null;
-        if (completed.isCancelled()) {
-            transition(fallbackState(NavigationState.CANCELLED));
-            return;
-        }
         try {
             PathResult path = completed.join();
             // Backpressure, not a result: keep the route already being
@@ -703,18 +729,34 @@ public class EntityNavigationController implements AutoCloseable {
             if (path.shed()) {
                 replanRequested = true;
                 shedBackoffUntilTick = tick + schedulingOptions.shedBackoffTicks();
-                emit(PathShedEvent.class,
-                        () -> new PathShedEvent(this, shedBackoffUntilTick));
+                emit(PathShedEvent.class, () -> new PathShedEvent(this, shedBackoffUntilTick));
                 return;
             }
             NavigationRequest completedArea = searchArea;
+            if (widenedForNothing(path)) {
+                // The wider search was for a way through. Its best guess at
+                // somewhere nearer is not worth leaving a place already
+                // reached for, least of all down a drop there is no way back
+                // up, so the entity stays and the route it has stands.
+                routeStop = path.stop();
+                if (nodes.isEmpty() && routeBeforeWidening != null) {
+                    installNodes(routeBeforeWidening);
+                    nodeIndex = nodes.size();
+                }
+                if (replanner.shouldExpandVerticalDetour(path, target)) {
+                    widenFromHere();
+                } else if (state == NavigationState.COMPUTING) {
+                    transition(NavigationState.PARTIAL);
+                }
+                return;
+            }
             adoptPath(path);
             if (path.status() == PathStatus.FOUND && searchArea == completedArea) searchArea = null;
-            emit(PathComputedEvent.class, () -> new PathComputedEvent(
-                    this, path.status(), path.stop(), nodes));
+            emit(PathComputedEvent.class,
+                    () -> new PathComputedEvent(this, path.status(), path.stop(), nodes));
             if (!wallClimberFallback && state == NavigationState.PARTIAL
                     && replanner.shouldExpandVerticalDetour(path, target)) {
-                widenSearchRange();
+                widenFromHere();
             }
         } catch (CancellationException exception) {
             transition(fallbackState(NavigationState.CANCELLED));
@@ -723,20 +765,35 @@ public class EntityNavigationController implements AutoCloseable {
         }
     }
 
+    /** Whether a search widened past its usual budget still ends short without closing real ground. */
+    private boolean widenedForNothing(PathResult path) {
+        if (replanner.searchRangeMultiplier() <= 1 || path.status() != PathStatus.PARTIAL
+                || wallClimberFallback || target == null) return false;
+        if (path.nodes().isEmpty()) return true;
+        return entity.getPosition().distance(target) - path.nodes().getLast().asVec().distance(target) < 2;
+    }
+
+    /** Doubles the search budget and restarts from an empty route, keeping the old one to fall back on. */
+    private void widenFromHere() {
+        replanner.widen();
+        if (!nodes.isEmpty()) routeBeforeWidening = nodes;
+        dropRoute();
+        recomputePath(RouteReplanEvent.Reason.PARTIAL_CONTINUATION);
+    }
+
     private void adoptPath(PathResult path) {
+        routeBeforeWidening = null;
         observeSearchLanding();
         routeStop = path.stop();
         targetUnreachable = false;
         partialContinuationPrefetched = false;
-        PathPostProcessor.Result processed = postProcess(path.nodes());
-        boolean routed = path.status() == PathStatus.FOUND
-                || path.status() == PathStatus.PARTIAL
+        PathPostProcessor.Result processed = PathPostProcessor.process(
+                entity.getInstance(), activeNavigationProfile, entity.getPosition(), path.nodes());
+        boolean routed = path.status() == PathStatus.FOUND || path.status() == PathStatus.PARTIAL
                 || path.status() == PathStatus.TIMED_OUT;
         boolean spliceRequested = splicer.isArmed();
-        if (routed && spliceInto(processed.nodes(),
-                processed.truncatedForSun())) {
-            transition(path.status() == PathStatus.FOUND
-                    ? NavigationState.FOLLOWING : NavigationState.PARTIAL);
+        if (routed && spliceInto(processed.nodes(), processed.truncatedForSun())) {
+            transition(followState(path.status()));
             return;
         }
         splicer.disarm();
@@ -746,8 +803,7 @@ public class EntityNavigationController implements AutoCloseable {
         // being followed is kept instead and a replacement is planned from
         // the entity itself. An entity with no route left still takes it: a
         // route it must walk to beats no route at all.
-        if (spliceRequested && routed && !routeExhausted()
-                && !startsWithinTolerance(processed.nodes())) {
+        if (spliceRequested && routed && !routeExhausted() && !startsWithinTolerance(processed.nodes())) {
             replanRequested = true;
             return;
         }
@@ -760,26 +816,18 @@ public class EntityNavigationController implements AutoCloseable {
         // controller tick, so retaining the pre-search timestamp could
         // declare the entity stuck before that command moves it.
         progress.resetProgress(entity.getPosition(), tick);
-        transition(switch (path.status()) {
-            case FOUND -> NavigationState.FOLLOWING;
-            case PARTIAL, TIMED_OUT -> NavigationState.PARTIAL;
-            case CANCELLED -> NavigationState.CANCELLED;
-            default -> fallbackState(NavigationState.FAILED);
-        });
+        if (routed) {
+            transition(followState(path.status()));
+        } else if (path.status() == PathStatus.CANCELLED) {
+            transition(NavigationState.CANCELLED);
+        } else {
+            transition(fallbackState(NavigationState.FAILED));
+        }
     }
 
-    private PathPostProcessor.Result postProcess(List<PathNode> path) {
-        return PathPostProcessor.process(entity.getInstance(),
-                activeNavigationProfile, entity.getPosition(), path);
-    }
-
-    /**
-     * Doubles the search budget and restarts from an empty route.
-     */
-    private void widenSearchRange() {
-        replanner.widen();
-        dropRoute();
-        recomputePath(RouteReplanEvent.Reason.PARTIAL_CONTINUATION);
+    /** The state in which a route that was found whole, or only in part, is followed. */
+    private static NavigationState followState(PathStatus status) {
+        return status == PathStatus.FOUND ? NavigationState.FOLLOWING : NavigationState.PARTIAL;
     }
 
     /**
@@ -789,31 +837,38 @@ public class EntityNavigationController implements AutoCloseable {
      * an intentional stop at a partial endpoint.
      */
     private void prefetchPartialContinuation() {
-        if (state != NavigationState.PARTIAL
-                || wallClimberFallback || partialContinuationPrefetched
-                || pending != null
-                || replanRequested || target == null || routeExhausted()
+        if (state != NavigationState.PARTIAL || wallClimberFallback || partialContinuationPrefetched
+                || pending != null || replanRequested || target == null || routeExhausted()
                 || pathTruncatedForSun) {
             return;
         }
-        double safetyTail = Math.max(8,
-                (observedLatencyTicks() + 2) * movementPerTick);
+        double safetyTail = Math.max(8, (observedLatencyTicks() + 2) * movementPerTick);
         if (RouteLength.exceeds(entity.getPosition(), nodes, nodeIndex, safetyTail)) return;
 
         partialContinuationPrefetched = true;
-        switch (replanner.continueLongPartialRoute(
-                nodes.getLast().asVec(), target, nodes, routeStop)) {
-            case WIDEN -> {
-                replanner.widen();
-                recomputePath(RouteReplanEvent.Reason.PARTIAL_CONTINUATION);
-            }
-            case REPLAN ->
-                    recomputePath(RouteReplanEvent.Reason.PARTIAL_CONTINUATION);
-            case STOP -> {
-                // The endpoint remains usable. Terminal state is published
-                // only after the follower actually consumes it.
+        // When no segment is offered the endpoint remains usable. Terminal
+        // state is published only after the follower actually consumes it.
+        requestContinuation(nodes.getLast().asVec(), false);
+    }
+
+    /**
+     * Requests the next bounded segment of a partial route, judged from
+     * {@code from}. Returns false when the planner offers none.
+     */
+    private boolean requestContinuation(Point from, boolean routeConsumed) {
+        PartialRouteReplanner.Continuation continuation =
+                replanner.continueLongPartialRoute(from, target, nodes, routeStop, routeConsumed);
+        if (continuation == PartialRouteReplanner.Continuation.STOP) return false;
+        if (continuation == PartialRouteReplanner.Continuation.WIDEN) {
+            replanner.widen();
+            // A wider search made from the end of a consumed route starts from an empty one.
+            if (routeExhausted()) {
+                if (!nodes.isEmpty()) routeBeforeWidening = nodes;
+                dropRoute();
             }
         }
+        recomputePath(RouteReplanEvent.Reason.PARTIAL_CONTINUATION);
+        return true;
     }
 
     private NavigationState fallbackState(NavigationState terminal) {
@@ -833,14 +888,10 @@ public class EntityNavigationController implements AutoCloseable {
         // After the state is published, so a listener reading state() sees the
         // state it was told about rather than the one being left.
         switch (next) {
-            case COMPLETED -> emit(NavigationCompletedEvent.class,
-                    () -> new NavigationCompletedEvent(this));
-            case STUCK -> emit(NavigationStuckEvent.class,
-                    () -> new NavigationStuckEvent(this));
-            case FAILED -> emit(NavigationFailedEvent.class,
-                    () -> new NavigationFailedEvent(this));
-            case CANCELLED -> emit(NavigationCancelledEvent.class,
-                    () -> new NavigationCancelledEvent(this));
+            case COMPLETED -> emit(NavigationCompletedEvent.class, () -> new NavigationCompletedEvent(this));
+            case STUCK -> emit(NavigationStuckEvent.class, () -> new NavigationStuckEvent(this));
+            case FAILED -> emit(NavigationFailedEvent.class, () -> new NavigationFailedEvent(this));
+            case CANCELLED -> emit(NavigationCancelledEvent.class, () -> new NavigationCancelledEvent(this));
             case IDLE, COMPUTING, FOLLOWING, PARTIAL -> {
             }
         }
@@ -853,35 +904,30 @@ public class EntityNavigationController implements AutoCloseable {
         }
         PathNode node = nodes.get(nodeIndex);
         Point waypoint = node.asVec();
-        manipulator.openAt(entity.getInstance(),
-                activeNavigationProfile.mobProfile(), waypoint,
+        manipulator.openAt(entity.getInstance(), activeNavigationProfile.mobProfile(), waypoint,
                 entity.getBoundingBox());
         Point position = entity.getPosition();
         boolean climbableWaypoint = geometry.isClimbableWaypoint(node);
-        PathNode next = nodeIndex + 1 < nodes.size()
-                ? nodes.get(nodeIndex + 1) : null;
-        if (geometry.reachedWaypoint(
-                node, next, waypoint, position, climbableWaypoint)
+        PathNode next = nodeIndex + 1 < nodes.size() ? nodes.get(nodeIndex + 1) : null;
+        if (geometry.reachedWaypoint(node, next, waypoint, position, climbableWaypoint)
                 || geometry.canSkipAheadOf(node, next, position)) {
-            consumeWaypoint();
+            nodeIndex++;
+            resetWaypoint();
             return;
         }
         progress.armWaypointTimeout(position, waypoint);
         driveWaypointMovement(node, waypoint, climbableWaypoint);
-        if (progress.waypointTimedOut()) {
-            if (!waypointRecoveryAttempted) {
-                waypointRecoveryAttempted = true;
-                splicer.disarm();
-                spliceSuppressed = true;
-                dropRoute();
-                resetRoute();
-                stopDrivenMotion();
-                transition(NavigationState.COMPUTING);
-                recomputePath(RouteReplanEvent.Reason.REQUESTED);
-            } else {
-                transition(NavigationState.STUCK);
-            }
+        if (!progress.waypointTimedOut()) return;
+        // A timed-out waypoint earns one search from where the entity actually stands.
+        if (waypointRecoveryAttempted) {
+            transition(NavigationState.STUCK);
+            return;
         }
+        waypointRecoveryAttempted = true;
+        splicer.disarm();
+        spliceSuppressed = true;
+        abandonRoute();
+        recomputePath(RouteReplanEvent.Reason.REQUESTED);
     }
 
     private void finishConsumedRoute() {
@@ -896,10 +942,11 @@ public class EntityNavigationController implements AutoCloseable {
                 return;
             }
             if (wallClimberFallback) {
-                WALK.move(movementContext, target, true);
+                if (!targetUnreachable) WALK.move(movementContext, target, true);
                 return;
             }
-            if (continueLongPartialRoute()) return;
+            if (requestContinuation(entity.getPosition(), true)) return;
+            recordTerminalPartial();
         }
         restoreGravity();
         stopDrivenMotion();
@@ -908,16 +955,7 @@ public class EntityNavigationController implements AutoCloseable {
         }
     }
 
-    private void consumeWaypoint() {
-        nodeIndex++;
-        activePlatformJumpNode = -1;
-        activePlatformJumpSpeed = 0;
-        platformJumpAlignmentNode = -1;
-        progress.resetWaypoint();
-    }
-
-    private void driveWaypointMovement(PathNode node, Point waypoint,
-                                       boolean climbableWaypoint) {
+    private void driveWaypointMovement(PathNode node, Point waypoint, boolean climbableWaypoint) {
         if (node.movement() == PathNode.Movement.JUMP) {
             restoreGravity();
             PLATFORM_JUMP.move(movementContext, waypoint);
@@ -932,27 +970,9 @@ public class EntityNavigationController implements AutoCloseable {
             if (climbableWaypoint) {
                 CLIMB.moveIntoClimbable(movementContext, waypoint);
             } else {
-                WALK.move(movementContext, waypoint, wallClimberFallback);
+                WALK.move(movementContext, waypoint);
             }
         }
-    }
-
-    private boolean continueLongPartialRoute() {
-        return switch (replanner.continueLongPartialRoute(
-                entity.getPosition(), target, nodes, routeStop)) {
-            case WIDEN -> {
-                widenSearchRange();
-                yield true;
-            }
-            case REPLAN -> {
-                recomputePath(RouteReplanEvent.Reason.PARTIAL_CONTINUATION);
-                yield true;
-            }
-            case STOP -> {
-                recordTerminalPartial();
-                yield false;
-            }
-        };
     }
 
     /**
@@ -967,18 +987,15 @@ public class EntityNavigationController implements AutoCloseable {
         targetUnreachable = true;
         if (unreachableRecorded) return;
         unreachableRecorded = true;
-        emit(TargetUnreachableEvent.class,
-                () -> new TargetUnreachableEvent(this));
+        emit(TargetUnreachableEvent.class, () -> new TargetUnreachableEvent(this));
         metrics.controllerTargetUnreachable();
     }
 
     private void stopDrivenMotion() {
-        if (movementExecutionMode != MovementExecutionMode.PHYSICS_VELOCITY) {
-            return;
+        if (movementExecutionMode == MovementExecutionMode.PHYSICS_VELOCITY) {
+            entity.setVelocity(geometry.movesThroughVolume()
+                    ? Vec.ZERO : new Vec(0, entity.getVelocity().y(), 0));
         }
-        Vec velocity = entity.getVelocity();
-        entity.setVelocity(geometry.movesThroughVolume()
-                ? Vec.ZERO : new Vec(0, velocity.y(), 0));
     }
 
     private void suppressGravity() {
@@ -998,20 +1015,19 @@ public class EntityNavigationController implements AutoCloseable {
         if (target == null) return false;
         boolean volume = geometry.alwaysMovesThroughVolume();
         BoundingBox box = entity.getBoundingBox();
-        double tolerance = Math.max(volume ? 0.7 : 0.5,
-                Math.max(box.width(), box.depth()) / 2);
+        double tolerance = Math.max(volume ? 0.7 : 0.5, Math.max(box.width(), box.depth()) / 2);
         Point position = entity.getPosition();
         if (!volume) return position.distanceSquared(target) <= tolerance * tolerance;
         // Match the final waypoint projected from the planner's graph anchor.
         Point anchor = Footprint.graphPosition(target, box);
-        return position.distanceSquared(anchor.blockX() + Footprint.width(box) * 0.5,
-                anchor.blockY(), anchor.blockZ() + Footprint.depth(box) * 0.5) <= tolerance * tolerance;
+        double distanceSquared = position.distanceSquared(anchor.blockX() + Footprint.width(box) * 0.5,
+                anchor.blockY(), anchor.blockZ() + Footprint.depth(box) * 0.5);
+        return distanceSquared <= tolerance * tolerance;
     }
 
     private NavigationProfile currentBaseProfile() {
         NavigationProfile base = refreshBuiltinProfile
-                ? BuiltinNavigationProfiles.forEntity(entity)
-                : navigationProfile;
+                ? BuiltinNavigationProfiles.forEntity(entity) : navigationProfile;
         Entity vehicle = entity.getVehicle();
         return BuiltinNavigationProfiles.withVehicleTerrainProfile(
                 base, vehicle == null ? null : vehicle.getEntityType());
@@ -1019,16 +1035,14 @@ public class EntityNavigationController implements AutoCloseable {
 
     private NavigationProfile snapshotDynamicTerrain(NavigationProfile profile) {
         return BuiltinNavigationProfiles.withLiveTerrainState(
-                profile, entity.getEntityType(),
-                entity.isOnFire(), geometry.isEntityInWater());
+                profile, entity.getEntityType(), entity.isOnFire(), geometry.isEntityInWater());
     }
 
     void eventSink(NavigationEventSink sink) {
         events = sink == null ? NavigationEventSink.NONE : sink;
     }
 
-    private void emit(Class<? extends NavigationEvent> type,
-                      Supplier<NavigationEvent> event) {
+    private void emit(Class<? extends NavigationEvent> type, Supplier<NavigationEvent> event) {
         if (events.listening(type)) events.emit(event.get());
     }
 
@@ -1161,8 +1175,7 @@ public class EntityNavigationController implements AutoCloseable {
 
         @Override
         public PathNode previousNode() {
-            return nodeIndex > 0 && nodeIndex <= nodes.size()
-                    ? nodes.get(nodeIndex - 1) : null;
+            return nodeIndex > 0 && nodeIndex <= nodes.size() ? nodes.get(nodeIndex - 1) : null;
         }
 
         @Override
@@ -1172,8 +1185,14 @@ public class EntityNavigationController implements AutoCloseable {
 
         @Override
         public boolean claimGroundImpulse() {
-            if (lastGroundImpulseNode == nodeIndex) return false;
+            // One jump per waypoint, and another only once the last has had
+            // time to land: a body that came down short of the top it was
+            // jumping for has to be able to try again.
+            if (lastGroundImpulseNode == nodeIndex && tick - lastGroundImpulseTick < GROUND_IMPULSE_INTERVAL_TICKS) {
+                return false;
+            }
             lastGroundImpulseNode = nodeIndex;
+            lastGroundImpulseTick = tick;
             return true;
         }
 

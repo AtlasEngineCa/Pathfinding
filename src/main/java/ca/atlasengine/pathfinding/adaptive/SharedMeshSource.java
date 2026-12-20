@@ -17,9 +17,9 @@ public enum SharedMeshSource {
     UNTRACKED_FALLBACK,
     /**
      * A normal A* request that never consulted the mesh, because the caller
-     * chose {@link ca.atlasengine.pathfinding.NavigationStrategy#INDIVIDUAL_ONLY}
-     * or the mesh is disabled. Unlike {@link #INDIVIDUAL_SEARCH} it joins no
-     * region and seeds no later reuse.
+     * chose {@link NavigationStrategy#INDIVIDUAL_ONLY} or the mesh is disabled.
+     * Unlike {@link #INDIVIDUAL_SEARCH} it joins no region and seeds no later
+     * reuse.
      */
     UNSHARED_SEARCH
 }

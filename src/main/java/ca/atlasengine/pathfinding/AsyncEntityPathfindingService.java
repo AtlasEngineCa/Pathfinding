@@ -2,7 +2,6 @@ package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.result.PathResult;
-import ca.atlasengine.pathfinding.search.CancellationSource;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
@@ -42,7 +41,7 @@ import java.util.function.BooleanSupplier;
  * counter.</p>
  */
 public final class AsyncEntityPathfindingService implements AutoCloseable {
-    private final EntityPathfinder pathfinding;
+    private final EntityPathfinder pathfinding = new EntityPathfinder();
     private final ThreadPoolExecutor executor;
     private final NavigationMetrics metrics;
     private final int queueCapacity;
@@ -54,39 +53,31 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
     }
 
     /** Records into a recorder shared with other services or coordinators. */
-    public AsyncEntityPathfindingService(int parallelism, int queueCapacity,
-                                          NavigationMetrics metrics) {
+    public AsyncEntityPathfindingService(int parallelism, int queueCapacity, NavigationMetrics metrics) {
         if (metrics == null) throw new IllegalArgumentException("metrics cannot be null");
         if (parallelism <= 0 || queueCapacity <= 0) {
             throw new IllegalArgumentException("parallelism and queueCapacity must be positive");
         }
-        this.pathfinding = new EntityPathfinder();
         this.metrics = metrics;
         this.queueCapacity = queueCapacity;
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(
-                parallelism,
-                parallelism,
-                0L,
-                TimeUnit.MILLISECONDS,
+        this.executor = new ThreadPoolExecutor(parallelism, parallelism, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(queueCapacity),
                 Thread.ofPlatform().daemon(true).name("minestom-entity-pathfinding-", 1).factory(),
-                new ThreadPoolExecutor.AbortPolicy()
-        );
-        this.executor = pool;
+                new ThreadPoolExecutor.AbortPolicy());
         metrics.bindQueueGauges(new NavigationMetrics.QueueGauges() {
             @Override
             public int activeSearches() {
-                return pool.getActiveCount();
+                return activeCount();
             }
 
             @Override
             public int queuedSearches() {
-                return pool.getQueue().size();
+                return queuedCount();
             }
 
             @Override
             public int parallelism() {
-                return pool.getCorePoolSize();
+                return AsyncEntityPathfindingService.this.parallelism();
             }
 
             @Override
@@ -102,109 +93,84 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
     }
 
     public CompletableFuture<PathResult> submit(NavigationRequest request) {
-        return submitInternal(null, request, null, null);
+        return submit(null, request, null, null);
     }
 
     /**
      * Submits the newest replan for {@code key}, cancelling and evicting any
      * unfinished older replan for that key.
      */
-    public CompletableFuture<PathResult> submitLatest(Object key,
-                                                      NavigationRequest request) {
+    public CompletableFuture<PathResult> submitLatest(Object key, NavigationRequest request) {
         if (key == null) throw new IllegalArgumentException("key cannot be null");
-        return submitInternal(key, request, null, null);
+        return submit(key, request, null, null);
     }
 
     /** Searches a snapshot of the supplied destinations with one shared work budget. */
     public CompletableFuture<PathResult> submitToAny(
             NavigationRequest request, List<? extends Point> destinations) {
-        return submitInternal(null, request, snapshot(destinations), null);
+        return submit(null, request, snapshot(destinations), null);
     }
 
     /** Replaces the pending search for the key with a multi-destination search. */
     public CompletableFuture<PathResult> submitLatestToAny(
             Object key, NavigationRequest request, List<? extends Point> destinations) {
         if (key == null) throw new IllegalArgumentException("key cannot be null");
-        return submitInternal(key, request, snapshot(destinations), null);
+        return submit(key, request, snapshot(destinations), null);
     }
 
     private static List<? extends Point> snapshot(List<? extends Point> destinations) {
         return destinations == null ? List.of() : new ArrayList<>(destinations);
     }
 
+    /**
+     * {@link #submitLatest} that publishes only while {@code current} still
+     * holds; a search that lost its claim is returned already cancelled.
+     */
     CompletableFuture<PathResult> submitIfCurrent(
             Object key, NavigationRequest request, BooleanSupplier current) {
-        return submitInternal(key, request, null, current);
+        return submit(key, request, null, current);
     }
 
-    private CompletableFuture<PathResult> submitInternal(
+    private CompletableFuture<PathResult> submit(
             Object key, NavigationRequest request, List<? extends Point> destinations,
             BooleanSupplier current) {
         if (request == null) throw new IllegalArgumentException("request cannot be null");
-
-        List<? extends Point> targets = destinations == null ? List.of(request.target()) : destinations;
-        PathTask task = new PathTask(new CancellationSource(), metrics);
+        PathTask task = new PathTask(key, request,
+                destinations == null ? List.of(request.target()) : destinations);
         metrics.searchSubmitted();
-
-        Runnable command = () -> {
-            if (task.isCancelled()) {
-                finish(key, task);
-                return;
-            }
-            metrics.searchStarted(System.nanoTime() - task.submittedNanos);
-            try {
-                PathResult result = pathfinding.findPathToAny(
-                        request, targets,
-                        new SearchControl(task.source.token(), Long.MAX_VALUE));
-                if (task.settle()) {
-                    metrics.searchCompleted(
-                            System.nanoTime() - task.submittedNanos);
-                    task.complete(result);
-                }
-            } catch (Throwable throwable) {
-                if (task.settle()) {
-                    metrics.searchFailed();
-                    task.completeExceptionally(throwable);
-                }
-            } finally {
-                finish(key, task);
-            }
-        };
-        task.command = command;
-        task.cancellationAction = () -> removeQueued(key, task);
         tasks.add(task);
 
         if (key == null) {
-            execute(key, task, command);
-        } else {
-            // Publish and enqueue atomically with respect to other same-key
-            // submissions. Otherwise a newer call can cancel this task after
-            // publication but before its command exists in the queue.
-            PathTask previous;
-            boolean superseded;
-            synchronized (latest) {
-                // A newer controller intent may have dispatched first, including
-                // from a synchronous cancellation callback. Check at publication.
-                if (current != null && !current.getAsBoolean()) {
-                    finish(key, task);
-                    task.cancel(false);
-                    return task;
-                }
-                previous = latest.put(key, task);
-                superseded = previous != null && previous.claimCancellation(true);
-                execute(key, task, command);
-            }
-            // CompletableFuture may run arbitrary caller code inline on publication.
-            if (superseded) previous.publishCancellation(false);
+            execute(task);
+            return task;
         }
+        // Publish and enqueue atomically with respect to other same-key
+        // submissions. Otherwise a newer call can cancel this task after
+        // publication but before it exists in the queue.
+        PathTask previous;
+        boolean superseded;
+        synchronized (latest) {
+            // A newer controller intent may have dispatched first, including
+            // from a synchronous cancellation callback. Check at publication.
+            if (current != null && !current.getAsBoolean()) {
+                finish(task);
+                task.cancel(false);
+                return task;
+            }
+            previous = latest.put(key, task);
+            superseded = previous != null && previous.claimCancellation(true);
+            execute(task);
+        }
+        // CompletableFuture may run arbitrary caller code inline on publication.
+        if (superseded) previous.publishCancellation();
         return task;
     }
 
-    private void execute(Object key, PathTask task, Runnable command) {
+    private void execute(PathTask task) {
         try {
-            executor.execute(command);
+            executor.execute(task);
         } catch (RejectedExecutionException rejected) {
-            finish(key, task);
+            finish(task);
             if (task.settle()) {
                 metrics.searchRejected();
                 task.complete(PathResult.SHED);
@@ -212,18 +178,12 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
         }
     }
 
-    private void removeQueued(Object key, PathTask task) {
-        Runnable command = task.command;
-        if (command != null && executor.remove(command)) {
-            finish(key, task);
-        }
-    }
-
-    private void finish(Object key, PathTask task) {
-        task.command = null;
-        task.cancellationAction = null;
+    /** Forgets a task that has run or never will, so a future the caller retains pins no world. */
+    private void finish(PathTask task) {
+        task.request = null;
+        task.targets = null;
         tasks.remove(task);
-        if (key != null) latest.remove(key, task);
+        if (task.key != null) latest.remove(task.key, task);
     }
 
     public int activeCount() {
@@ -261,47 +221,71 @@ public final class AsyncEntityPathfindingService implements AutoCloseable {
         }
     }
 
-    private static final class PathTask extends CompletableFuture<PathResult> {
-        private final CancellationSource source;
-        private final NavigationMetrics metrics;
+    private final class PathTask extends CompletableFuture<PathResult> implements Runnable {
+        private final Object key;
         private final long submittedNanos = System.nanoTime();
+        /**
+         * Set by whichever outcome claims the single terminal metric this
+         * search may report and the right to publish its terminal future
+         * state, in that order. The winner records before it publishes, so a
+         * caller that has seen the future has already seen the counter. Only
+         * cancellation can claim it while the search runs, which makes it the
+         * search's cancellation token as well.
+         */
         private final AtomicBoolean settled = new AtomicBoolean();
-        private volatile Runnable command;
-        private volatile Runnable cancellationAction;
+        private NavigationRequest request;
+        private List<? extends Point> targets;
 
-        private PathTask(CancellationSource source, NavigationMetrics metrics) {
-            this.source = source;
-            this.metrics = metrics;
+        private PathTask(Object key, NavigationRequest request, List<? extends Point> targets) {
+            this.key = key;
+            this.request = request;
+            this.targets = targets;
         }
 
-        /**
-         * Claims both the single terminal metric this search may report and
-         * the right to publish its terminal future state, in that order. The
-         * winner records before it publishes, so a caller that has seen the
-         * future has already seen the counter.
-         */
         private boolean settle() {
             return settled.compareAndSet(false, true);
         }
 
         @Override
+        public void run() {
+            if (settled.get()) {
+                finish(this);
+                return;
+            }
+            metrics.searchStarted(System.nanoTime() - submittedNanos);
+            try {
+                PathResult result = pathfinding.findPathToAny(
+                        request, targets, new SearchControl(settled::get, Long.MAX_VALUE));
+                if (settle()) {
+                    metrics.searchCompleted(System.nanoTime() - submittedNanos);
+                    complete(result);
+                }
+            } catch (Throwable throwable) {
+                if (settle()) {
+                    metrics.searchFailed();
+                    completeExceptionally(throwable);
+                }
+            } finally {
+                finish(this);
+            }
+        }
+
+        @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            if (!claimCancellation(false)) return false;
-            return publishCancellation(mayInterruptIfRunning);
+            return claimCancellation(false) && publishCancellation();
         }
 
         private boolean claimCancellation(boolean superseded) {
             if (!settle()) return false;
-            source.cancel();
             if (superseded) metrics.searchSuperseded();
             else metrics.searchCancelled();
-            Runnable evict = cancellationAction;
-            if (evict != null) evict.run();
+            // Still queued: evict it now rather than leave a dead entry holding a queue slot.
+            if (executor.remove(this)) finish(this);
             return true;
         }
 
-        private boolean publishCancellation(boolean mayInterruptIfRunning) {
-            return super.cancel(mayInterruptIfRunning);
+        private boolean publishCancellation() {
+            return super.cancel(false);
         }
     }
 }

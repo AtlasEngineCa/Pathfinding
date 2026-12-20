@@ -24,7 +24,9 @@ public final class SharedRouteMesh<K> {
 
     private SharedRouteMesh(Builder<K> builder) {
         worldRevision = builder.worldRevision;
-        incoming = copy(builder.incoming);
+        Map<K, List<Edge<K>>> copy = HashMap.newHashMap(builder.incoming.size());
+        builder.incoming.forEach((key, edges) -> copy.put(key, List.copyOf(edges)));
+        incoming = Map.copyOf(copy);
     }
 
     public static <K> Builder<K> builder(long worldRevision) {
@@ -49,13 +51,6 @@ public final class SharedRouteMesh<K> {
         return new TargetField<>(this, target);
     }
 
-    private static <K> Map<K, List<Edge<K>>> copy(
-            Map<K, List<Edge<K>>> source) {
-        Map<K, List<Edge<K>>> result = HashMap.newHashMap(source.size());
-        source.forEach((key, value) -> result.put(key, List.copyOf(value)));
-        return Map.copyOf(result);
-    }
-
     public static final class Builder<K> {
         private final long worldRevision;
         private final Map<K, List<Edge<K>>> incoming = new HashMap<>();
@@ -73,25 +68,20 @@ public final class SharedRouteMesh<K> {
         }
 
         /** Adds one directed, physically validated segment and its total cost. */
-        public Builder<K> route(
-                K from, K to, NavigationPlan plan, double cost) {
-            if (from == null || to == null || from.equals(to)
-                    || plan == null || !plan.usable()
+        public Builder<K> route(K from, K to, NavigationPlan plan, double cost) {
+            if (from == null || to == null || from.equals(to) || plan == null || !plan.usable()
                     || !Double.isFinite(cost) || cost < 0) {
                 throw new IllegalArgumentException("invalid directed route");
             }
             if (profile == null) {
                 profile = plan.profile();
                 boundingBox = plan.boundingBox();
-            } else if (!profile.equals(plan.profile())
-                    || !boundingBox.equals(plan.boundingBox())) {
+            } else if (!profile.equals(plan.profile()) || !boundingBox.equals(plan.boundingBox())) {
                 throw new IllegalArgumentException(
                         "mesh routes require one navigation profile and bounding box");
             }
             node(from);
-            node(to);
-            Edge<K> edge = new Edge<>(from, to, plan, cost);
-            incoming.get(to).add(edge);
+            incoming.computeIfAbsent(to, ignored -> new ArrayList<>()).add(new Edge<>(from, to, plan, cost));
             return this;
         }
 
@@ -108,28 +98,27 @@ public final class SharedRouteMesh<K> {
         private final ConcurrentHashMap<K, Optional<SharedNavigationRoute<K>>> routes =
                 new ConcurrentHashMap<>();
 
+        /** Reverse Dijkstra from the target over incoming edges. */
         private TargetField(SharedRouteMesh<K> mesh, K target) {
             this.target = target;
-            Map<K, Edge<K>> mutableNext = new HashMap<>();
-            Map<K, Double> mutableDistances = new HashMap<>();
+            Map<K, Edge<K>> nextEdges = new HashMap<>();
+            Map<K, Double> settled = new HashMap<>();
             PriorityQueue<Distance<K>> open = new PriorityQueue<>();
-            mutableDistances.put(target, 0.0);
+            settled.put(target, 0.0);
             open.add(new Distance<>(target, 0));
             while (!open.isEmpty()) {
                 Distance<K> current = open.poll();
-                if (current.cost > mutableDistances.getOrDefault(
-                        current.key, Double.POSITIVE_INFINITY)) continue;
-                for (Edge<K> incoming : mesh.incoming.get(current.key)) {
-                    double candidate = current.cost + incoming.cost;
-                    if (candidate >= mutableDistances.getOrDefault(
-                            incoming.from, Double.POSITIVE_INFINITY)) continue;
-                    mutableDistances.put(incoming.from, candidate);
-                    mutableNext.put(incoming.from, incoming);
-                    open.add(new Distance<>(incoming.from, candidate));
+                if (current.cost > settled.get(current.key)) continue;
+                for (Edge<K> edge : mesh.incoming.get(current.key)) {
+                    double candidate = current.cost + edge.cost;
+                    if (candidate >= settled.getOrDefault(edge.from, Double.POSITIVE_INFINITY)) continue;
+                    settled.put(edge.from, candidate);
+                    nextEdges.put(edge.from, edge);
+                    open.add(new Distance<>(edge.from, candidate));
                 }
             }
-            next = Map.copyOf(mutableNext);
-            distances = Map.copyOf(mutableDistances);
+            next = Map.copyOf(nextEdges);
+            distances = Map.copyOf(settled);
         }
 
         public K target() {
@@ -141,18 +130,19 @@ public final class SharedRouteMesh<K> {
         }
 
         public Optional<SharedNavigationRoute<K>> routeFrom(K source) {
-            if (source == null || source.equals(target)
-                    || !distances.containsKey(source)) return Optional.empty();
+            if (source == null || source.equals(target) || !distances.containsKey(source)) {
+                return Optional.empty();
+            }
             Optional<SharedNavigationRoute<K>> cached = routes.get(source);
             if (cached != null) return cached;
             // Keep atomic first construction for concurrent callers, but do not
             // create the capturing mapping function on every cache hit.
-            return routes.computeIfAbsent(
-                    source, key -> Optional.of(buildRoute(key)));
+            return routes.computeIfAbsent(source, key -> Optional.of(buildRoute(key)));
         }
 
         public double costFrom(K source) {
-            return source == null ? Double.POSITIVE_INFINITY : distances.getOrDefault(source, Double.POSITIVE_INFINITY);
+            if (source == null) return Double.POSITIVE_INFINITY;
+            return distances.getOrDefault(source, Double.POSITIVE_INFINITY);
         }
 
         private SharedNavigationRoute<K> buildRoute(K source) {
@@ -166,16 +156,14 @@ public final class SharedRouteMesh<K> {
                 cursor = edge.to;
             }
             if (!cursor.equals(target)) throw new IllegalStateException("route cycle");
-            return new SharedNavigationRoute<>(
-                    source, target, segments, distances.get(source));
+            return new SharedNavigationRoute<>(source, target, segments, distances.get(source));
         }
     }
 
     private record Edge<K>(K from, K to, NavigationPlan plan, double cost) {
     }
 
-    private record Distance<K>(K key, double cost)
-            implements Comparable<Distance<K>> {
+    private record Distance<K>(K key, double cost) implements Comparable<Distance<K>> {
         @Override
         public int compareTo(Distance<K> other) {
             return Double.compare(cost, other.cost);

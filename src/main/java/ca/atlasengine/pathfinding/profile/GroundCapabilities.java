@@ -1,5 +1,7 @@
 package ca.atlasengine.pathfinding.profile;
 
+import java.util.Objects;
+
 /**
  * Physical movement abilities. These are never inferred from terrain.
  *
@@ -14,10 +16,8 @@ public final class GroundCapabilities {
     public static final double MAX_STEP_HEIGHT = 16;
     public static final double MAX_FALL_DISTANCE = 1024;
 
-    public static final GroundCapabilities STANDARD =
-            new GroundCapabilities(1.0, 5.0, true, false,
-                    PlatformJumpCapabilities.DISABLED,
-                    ClimbableCapabilities.DISABLED);
+    public static final GroundCapabilities STANDARD = new GroundCapabilities(
+            1.0, 5.0, true, false, PlatformJumpCapabilities.DISABLED, ClimbableCapabilities.DISABLED);
 
     private final double maxStepHeight;
     private final double maxFallDistance;
@@ -27,19 +27,17 @@ public final class GroundCapabilities {
     private final ClimbableCapabilities climbables;
 
     private GroundCapabilities(double maxStepHeight, double maxFallDistance,
-                               boolean allowDiagonal,
-                               boolean horizontalEdgeCost,
-                               PlatformJumpCapabilities platformJump,
-                               ClimbableCapabilities climbables) {
-        if (!Double.isFinite(maxStepHeight) || maxStepHeight < 0
-                || maxStepHeight > MAX_STEP_HEIGHT
-                || !Double.isFinite(maxFallDistance) || maxFallDistance < 0
-                || maxFallDistance > MAX_FALL_DISTANCE
+                               boolean allowDiagonal, boolean horizontalEdgeCost,
+                               PlatformJumpCapabilities platformJump, ClimbableCapabilities climbables) {
+        // The negated comparisons also refuse NaN.
+        if (!(maxStepHeight >= 0 && maxStepHeight <= MAX_STEP_HEIGHT)
+                || !(maxFallDistance >= 0 && maxFallDistance <= MAX_FALL_DISTANCE)
                 || platformJump == null || climbables == null) {
             throw new IllegalArgumentException("Invalid ground capabilities");
         }
-        this.maxStepHeight = maxStepHeight;
-        this.maxFallDistance = maxFallDistance;
+        // Adding zero turns -0.0 into 0.0, which equals() would otherwise tell apart.
+        this.maxStepHeight = maxStepHeight + 0.0;
+        this.maxFallDistance = maxFallDistance + 0.0;
         this.allowDiagonal = allowDiagonal;
         this.horizontalEdgeCost = horizontalEdgeCost;
         this.platformJump = platformJump;
@@ -79,13 +77,11 @@ public final class GroundCapabilities {
         return toBuilder().horizontalEdgeCost(value).build();
     }
 
-    public GroundCapabilities withPlatformJump(
-            PlatformJumpCapabilities jump) {
+    public GroundCapabilities withPlatformJump(PlatformJumpCapabilities jump) {
         return toBuilder().platformJump(jump).build();
     }
 
-    public GroundCapabilities withClimbables(
-            ClimbableCapabilities capabilities) {
+    public GroundCapabilities withClimbables(ClimbableCapabilities capabilities) {
         return toBuilder().climbables(capabilities).build();
     }
 
@@ -106,8 +102,8 @@ public final class GroundCapabilities {
     @Override
     public boolean equals(Object object) {
         if (this == object) return true;
-        if (!(object instanceof GroundCapabilities other)) return false;
-        return Double.compare(maxStepHeight, other.maxStepHeight) == 0
+        return object instanceof GroundCapabilities other
+                && Double.compare(maxStepHeight, other.maxStepHeight) == 0
                 && Double.compare(maxFallDistance, other.maxFallDistance) == 0
                 && allowDiagonal == other.allowDiagonal
                 && horizontalEdgeCost == other.horizontalEdgeCost
@@ -117,12 +113,8 @@ public final class GroundCapabilities {
 
     @Override
     public int hashCode() {
-        int result = Double.hashCode(maxStepHeight);
-        result = 31 * result + Double.hashCode(maxFallDistance);
-        result = 31 * result + Boolean.hashCode(allowDiagonal);
-        result = 31 * result + Boolean.hashCode(horizontalEdgeCost);
-        result = 31 * result + platformJump.hashCode();
-        return 31 * result + climbables.hashCode();
+        return Objects.hash(maxStepHeight, maxFallDistance, allowDiagonal, horizontalEdgeCost,
+                platformJump, climbables);
     }
 
     @Override
@@ -178,9 +170,8 @@ public final class GroundCapabilities {
         }
 
         public GroundCapabilities build() {
-            return new GroundCapabilities(maxStepHeight, maxFallDistance,
-                    allowDiagonal, horizontalEdgeCost, platformJump,
-                    climbables);
+            return new GroundCapabilities(maxStepHeight, maxFallDistance, allowDiagonal,
+                    horizontalEdgeCost, platformJump, climbables);
         }
     }
 }

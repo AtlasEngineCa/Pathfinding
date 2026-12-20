@@ -1,5 +1,6 @@
 package ca.atlasengine.pathfinding.internal.movement;
 
+import ca.atlasengine.pathfinding.internal.LoadedBlocks;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
 import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
@@ -34,12 +35,9 @@ public final class BlockManipulator {
     private ReachedCells previous;
 
     public <W extends Block.Getter & Block.Setter> void openAt(
-            W world, MobTraversalProfile profile,
-            Point waypoint, BoundingBox box) {
-        BlockManipulationCapabilities manipulation =
-                profile.blockManipulation();
-        if (world == null || !manipulation.enabled()
-                || !profile.canPassDoors()) return;
+            W world, MobTraversalProfile profile, Point waypoint, BoundingBox box) {
+        BlockManipulationCapabilities manipulation = profile.blockManipulation();
+        if (world == null || !manipulation.enabled() || !profile.canPassDoors()) return;
         ReachedCells reached = ReachedCells.at(waypoint, box);
         if (!reached.equals(current)) {
             previous = current;
@@ -56,8 +54,7 @@ public final class BlockManipulator {
      * remembers them.
      */
     public static <W extends Block.Getter & Block.Setter> void openLanding(
-            W world, MobTraversalProfile profile,
-            Point waypoint, BoundingBox box) {
+            W world, MobTraversalProfile profile, Point waypoint, BoundingBox box) {
         if (world != null && profile.canPassDoors() && profile.blockManipulation().enabled()) {
             open(world, profile.blockManipulation(), ReachedCells.at(waypoint, box), null);
         }
@@ -65,17 +62,26 @@ public final class BlockManipulator {
 
     private static <W extends Block.Getter & Block.Setter> void open(
             W world, BlockManipulationCapabilities manipulation, ReachedCells cells, Set<Vec> remembered) {
+        // A stale route can reach into a chunk that has since unloaded, where nothing is openable.
+        Block.Getter blocks = LoadedBlocks.view(world);
         for (int x = cells.minX(); x <= cells.maxX(); x++) {
             for (int z = cells.minZ(); z <= cells.maxZ(); z++) {
                 for (int y = cells.minY(); y <= cells.maxY(); y++) {
-                    Block block = world.getBlock(x, y, z);
-                    if (!BlockTraversalData.isClosedManipulable(
-                            block, manipulation)) {
+                    Block block = blocks.getBlock(x, y, z);
+                    if (!BlockTraversalData.isClosedManipulable(block, manipulation)) {
                         continue;
                     }
-                    world.setBlock(
-                            x, y, z, block.withProperty("open", "true"));
+                    world.setBlock(x, y, z, block.withProperty("open", "true"));
                     if (remembered != null) remembered.add(new Vec(x, y, z));
+                    // A door is two blocks and one thing: a mob too short to
+                    // reach the upper half still opens the whole of it.
+                    if (!BlockTraversalData.isDoor(block)) continue;
+                    int otherY = "upper".equals(block.getProperty("half")) ? y - 1 : y + 1;
+                    Block other = blocks.getBlock(x, otherY, z);
+                    if (other.id() == block.id() && !BlockTraversalData.isOpen(other)) {
+                        world.setBlock(x, otherY, z, other.withProperty("open", "true"));
+                        if (remembered != null) remembered.add(new Vec(x, otherY, z));
+                    }
                 }
             }
         }
@@ -84,25 +90,23 @@ public final class BlockManipulator {
     public <W extends Block.Getter & Block.Setter> void closeBehind(
             W world, MobTraversalProfile profile, Point position) {
         if (opened.isEmpty() || world == null) return;
-        BlockManipulationCapabilities manipulation =
-                profile.blockManipulation();
+        BlockManipulationCapabilities manipulation = profile.blockManipulation();
         if (!manipulation.closesBehind()) {
             opened.clear();
             return;
         }
+        Block.Getter blocks = LoadedBlocks.view(world);
         Iterator<Vec> iterator = opened.iterator();
         while (iterator.hasNext()) {
             Vec block = iterator.next();
             if (heldOpen(block)) continue;
             iterator.remove();
-            if (position.distance(block.add(0.5, 0.5, 0.5))
-                    > manipulation.closeRange()) continue;
-            Block state = world.getBlock(
-                    block.blockX(), block.blockY(), block.blockZ());
-            if (BlockTraversalData.openableFamily(state) == null
-                    || !BlockTraversalData.isOpen(state)) continue;
-            world.setBlock(block.blockX(), block.blockY(), block.blockZ(),
-                    state.withProperty("open", "false"));
+            if (position.distance(block.add(0.5, 0.5, 0.5)) > manipulation.closeRange()) continue;
+            Block state = blocks.getBlock(block);
+            if (BlockTraversalData.openableFamily(state) == null || !BlockTraversalData.isOpen(state)) {
+                continue;
+            }
+            world.setBlock(block, state.withProperty("open", "false"));
         }
     }
 
@@ -112,9 +116,7 @@ public final class BlockManipulator {
 
     private static boolean underFoot(Vec block, ReachedCells reached) {
         return reached != null
-                && block.blockX() >= reached.minX()
-                && block.blockX() <= reached.maxX()
-                && block.blockZ() >= reached.minZ()
-                && block.blockZ() <= reached.maxZ();
+                && block.blockX() >= reached.minX() && block.blockX() <= reached.maxX()
+                && block.blockZ() >= reached.minZ() && block.blockZ() <= reached.maxZ();
     }
 }

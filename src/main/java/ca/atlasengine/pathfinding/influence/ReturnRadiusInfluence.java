@@ -10,33 +10,28 @@ import static ca.atlasengine.pathfinding.internal.Points.finite;
  * Keeps navigation within a home radius while still allowing an entity that
  * starts outside that radius to make progress back toward its home.
  */
-public record ReturnRadiusInfluence(
-        Point home,
-        Point requestStart,
-        double radius
-) implements NavigationInfluence {
-    private static final InfluenceResult OUTSIDE =
-            InfluenceResult.forbidden("outside_return_radius");
+public record ReturnRadiusInfluence(Point home, Point requestStart, double radius)
+        implements NavigationInfluence {
+    private static final InfluenceResult OUTSIDE = InfluenceResult.forbidden("outside_return_radius");
+
     public ReturnRadiusInfluence {
         if (home == null || requestStart == null
                 || !finite(home) || !finite(requestStart)
                 || !Double.isFinite(radius) || radius < 0) {
             throw new IllegalArgumentException("invalid return radius");
         }
-        home = home.asVec();
-        requestStart = requestStart.asVec();
+        home = BlockCells.canonical(home);
+        requestStart = BlockCells.canonical(requestStart);
+        radius = BlockCells.positiveZero(radius);
     }
 
     @Override
-    public InfluenceResult evaluate(
-            Block.Getter blocks, Point point, BoundingBox box) {
+    public InfluenceResult evaluate(Block.Getter blocks, Point point, BoundingBox box) {
         double candidateDistance = squaredDistance(home, point);
-        double startDistance = squaredDistance(home, requestStart);
-        if (candidateDistance > radius * radius
-                && candidateDistance >= startDistance) {
-            return OUTSIDE;
-        }
-        return InfluenceResult.NONE;
+        boolean outside = candidateDistance > radius * radius;
+        // A start already outside may still close in on home, never drift further out.
+        boolean closer = candidateDistance < squaredDistance(home, requestStart);
+        return outside && !closer ? OUTSIDE : InfluenceResult.NONE;
     }
 
     private static double squaredDistance(Point first, Point second) {

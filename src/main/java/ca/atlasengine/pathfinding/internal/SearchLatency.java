@@ -23,11 +23,8 @@ public final class SearchLatency {
      * slow searches become. The tail is read only once the floor has already
      * elapsed, so the ordinary path costs nothing.
      */
-    public static boolean abandoned(long waitedTicks, int minimumStallTicks,
-                                    NavigationMetrics metrics) {
+    public static boolean abandoned(long waitedTicks, int minimumStallTicks, NavigationMetrics metrics) {
         if (waitedTicks < minimumStallTicks) return false;
-        long tail = ticks(metrics.searchLatencyPercentileMicros(0.99));
-        return waitedTicks >= Math.max(minimumStallTicks,
-                tail * STALL_TAIL_MULTIPLIER);
+        return waitedTicks >= ticks(metrics.searchLatencyPercentileMicros(0.99)) * STALL_TAIL_MULTIPLIER;
     }
 }

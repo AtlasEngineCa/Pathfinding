@@ -42,8 +42,7 @@ final class MemoizedTerrainClassification implements TerrainClassification {
 
     @Override
     public boolean equals(Object object) {
-        return object instanceof MemoizedTerrainClassification other
-                && delegate.equals(other.delegate);
+        return object instanceof MemoizedTerrainClassification other && delegate.equals(other.delegate);
     }
 
     @Override

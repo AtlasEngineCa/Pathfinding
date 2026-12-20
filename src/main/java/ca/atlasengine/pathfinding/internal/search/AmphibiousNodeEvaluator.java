@@ -52,79 +52,53 @@ final class AmphibiousNodeEvaluator extends GroundNodeEvaluator {
     }
 
     @Override
-    void addVerticalNeighbors(SearchNode current, List<SearchNode> result,
-                              double floor) {
+    void addVerticalNeighbors(SearchNode current, List<SearchNode> result, double floor) {
+        // For a single column the raw block above or below already says when
+        // no water edge can exist, which spares resolving the cell at all.
         boolean singleColumn = width == 1 && depth == 1;
-        TerrainClassification classification = profile.classification();
-        boolean checkUp = true;
-        if (singleColumn && current.type != TerrainType.OPEN) {
-            Block above = blocks.getBlock(current.x, current.y + 1, current.z, Block.Getter.Condition.TYPE);
-            if (classification == TerrainClassification.NONE && above.air()) {
-                checkUp = false;
-            } else {
-                TerrainType rawAbove = TerrainClassifier.raw(above, classification);
-                if (height == 1 ? rawAbove != TerrainType.WATER : rawAbove == TerrainType.BLOCKED) {
-                    checkUp = false;
-                }
-            }
+        if (!singleColumn || current.type == TerrainType.OPEN || canRiseFrom(current)) {
+            addVertical(current, 1, floor, result);
         }
-        if (checkUp) {
-            SearchNode up = findAccepted(current.x, current.y + 1, current.z,
-                    0, floor, ZERO, current.type);
-            if (validVertical(up, current)) result.add(up);
-        }
-        if (current.type != TerrainType.TRAPDOOR) {
-            boolean checkDown = true;
-            if (singleColumn) {
-                Block below = blocks.getBlock(current.x, current.y - 1, current.z, Block.Getter.Condition.TYPE);
-                if (TerrainClassifier.raw(below, classification) == TerrainType.BLOCKED) {
-                    checkDown = false;
-                }
-            }
-            if (checkDown) {
-                SearchNode down = findAccepted(current.x, current.y - 1, current.z,
-                        0, floor, ZERO, current.type);
-                if (validVertical(down, current)) result.add(down);
-            }
+        if (current.type != TerrainType.TRAPDOOR
+                && (!singleColumn || rawBelow(current) != TerrainType.BLOCKED)) {
+            addVertical(current, -1, floor, result);
         }
         if (prefersShallowWater) {
             for (SearchNode neighbor : result) {
-                if (neighbor.type == TerrainType.WATER
-                        && neighbor.y < (long) seaLevel - 10) {
-                    neighbor.malus++;
-                }
+                if (neighbor.type == TerrainType.WATER && neighbor.y < (long) seaLevel - 10) neighbor.malus++;
             }
         }
     }
 
-    private boolean validVertical(SearchNode vertical, SearchNode current) {
-        return validCardinal(vertical, current)
-                && vertical.type == TerrainType.WATER;
+    private boolean canRiseFrom(SearchNode current) {
+        TerrainClassification classification = profile.classification();
+        Block above = blocks.getBlock(current.x, current.y + 1, current.z, Block.Getter.Condition.TYPE);
+        if (classification == TerrainClassification.NONE && above.air()) return false;
+        TerrainType raw = TerrainClassifier.raw(above, classification);
+        return height == 1 ? raw == TerrainType.WATER : raw != TerrainType.BLOCKED;
     }
 
-    @Override
-    TerrainType classifyAmphibiousNode(SearchNode node, Block bodyBlock, Block supportBelow) {
-        if (prefersJumpToPreferredBlocks) {
-            Block below = supportBelow != null
-                    ? supportBelow
-                    : blocks.getBlock(node.x, node.y - 1, node.z, Block.Getter.Condition.TYPE);
-            if (!below.air() && BlockTagIndex.contains("frog_prefer_jump_to", below)) {
-                return TerrainType.OPEN;
-            }
-            supportBelow = below;
-        }
-        return GroundTerrain.classifyNode(
-                blocks, node, box, profile, true, control, hazards, bodyBlock, supportBelow);
+    private TerrainType rawBelow(SearchNode current) {
+        return TerrainClassifier.raw(blocks.getBlock(
+                current.x, current.y - 1, current.z, Block.Getter.Condition.TYPE), profile.classification());
+    }
+
+    private void addVertical(SearchNode current, int dy, double floor, List<SearchNode> result) {
+        SearchNode vertical = edges.resolve(current.x, current.y + dy, current.z, 0, floor, ZERO, current.type);
+        if (validCardinal(vertical, current) && vertical.type == TerrainType.WATER) result.add(vertical);
     }
 
     @Override
-    TerrainType classify(int x, int y, int z) {
+    TerrainType classify(SearchNode node, Block bodyBlock, Block supportBelow) {
         if (prefersJumpToPreferredBlocks) {
-            Block below = blocks.getBlock(x, y - 1, z, Block.Getter.Condition.TYPE);
-            if (!below.air() && BlockTagIndex.contains("frog_prefer_jump_to", below)) {
+            if (supportBelow == null) {
+                supportBelow = blocks.getBlock(node.x, node.y - 1, node.z, Block.Getter.Condition.TYPE);
+            }
+            if (!supportBelow.air() && BlockTagIndex.contains("frog_prefer_jump_to", supportBelow)) {
                 return TerrainType.OPEN;
             }
         }
-        return classifyAmphibious(x, y, z);
+        return GroundTerrain.classify(blocks, node.x, node.y, node.z, box, profile, true, control,
+                hazards, bodyBlock, supportBelow, node);
     }
 }

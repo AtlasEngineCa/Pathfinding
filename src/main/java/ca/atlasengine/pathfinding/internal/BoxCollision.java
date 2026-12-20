@@ -15,8 +15,7 @@ public final class BoxCollision {
     }
 
     /** Whether any block shape stands inside {@code box} at {@code position}. */
-    public static boolean intersects(Block.Getter blocks, BoundingBox box,
-                                     Point position) {
+    public static boolean intersects(Block.Getter blocks, BoundingBox box, Point position) {
         return intersects(blocks, box, position, false);
     }
 
@@ -24,13 +23,12 @@ public final class BoxCollision {
      * Whether a climber's box fits at {@code position}. Climbable blocks are
      * held rather than collided with, so they never obstruct.
      */
-    public static boolean climbClear(Block.Getter blocks, BoundingBox box,
-                                     Point position) {
+    public static boolean climbClear(Block.Getter blocks, BoundingBox box, Point position) {
         return !intersects(blocks, box, position, true);
     }
 
-    private static boolean intersects(Block.Getter blocks, BoundingBox box,
-                                      Point position, boolean skipClimbables) {
+    private static boolean intersects(
+            Block.Getter blocks, BoundingBox box, Point position, boolean skipClimbables) {
         double px = position.x();
         double py = position.y();
         double pz = position.z();
@@ -44,11 +42,8 @@ public final class BoxCollision {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     Block block = blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
-                    if (block.air()) continue;
-                    if (skipClimbables && BlockTraversalData.isClimbable(block)) continue;
-                    if (block.collisionShape().intersectBox(position.sub(x, y, z), box)) {
-                        return true;
-                    }
+                    if (block.air() || skipClimbables && BlockTraversalData.isClimbable(block)) continue;
+                    if (block.collisionShape().intersectBox(position.sub(x, y, z), box)) return true;
                 }
             }
         }

@@ -2,170 +2,80 @@ package ca.atlasengine.pathfinding.terrain;
 
 import net.minestom.server.entity.EntityType;
 
+import java.util.HashMap;
 import java.util.Map;
 
 /**
  * Common entity-profile selection for baseline Minecraft entity families.
  */
 public final class BuiltinMobProfiles {
+    private static final Map<EntityType, MobTraversalProfile> PROFILES = profiles();
+
     private BuiltinMobProfiles() {
     }
-
-    private static final Map<EntityType, MobTraversalProfile> PROFILES =
-            Map.ofEntries(
-            Map.entry(EntityType.STRIDER,
-                    MobTraversalProfile.STRIDER),
-            Map.entry(EntityType.BLAZE,
-                    MobTraversalProfile.BLAZE),
-            Map.entry(EntityType.ENDERMAN,
-                    MobTraversalProfile.ENDERMAN),
-            Map.entry(EntityType.WARDEN,
-                    MobTraversalProfile.WARDEN),
-            Map.entry(EntityType.CREAKING,
-                    MobTraversalProfile.CREAKING),
-            Map.entry(EntityType.FOX,
-                    MobTraversalProfile.FOX),
-            Map.entry(EntityType.BEE,
-                    MobTraversalProfile.BEE),
-            Map.entry(EntityType.PARROT,
-                    MobTraversalProfile.PARROT),
-            Map.entry(EntityType.SNIFFER,
-                    MobTraversalProfile.SNIFFER),
-            Map.entry(EntityType.GOAT,
-                    MobTraversalProfile.GOAT),
-            Map.entry(EntityType.WOLF,
-                    MobTraversalProfile.WOLF),
-            Map.entry(EntityType.FROSTBITE,
-                    MobTraversalProfile.FROSTBITE),
-            Map.entry(EntityType.CHICKEN,
-                    MobTraversalProfile.CHICKEN),
-            Map.entry(EntityType.RAVAGER,
-                    MobTraversalProfile.RAVAGER),
-            Map.entry(EntityType.WITHER_SKELETON,
-                    MobTraversalProfile.WITHER_SKELETON),
-            Map.entry(EntityType.ZOMBIFIED_PIGLIN,
-                    MobTraversalProfile.ZOMBIFIED_PIGLIN),
-            Map.entry(EntityType.PIGLIN,
-                    MobTraversalProfile.PIGLIN),
-            Map.entry(EntityType.PIGLIN_BRUTE,
-                    MobTraversalProfile.PIGLIN),
-            Map.entry(EntityType.BREEZE,
-                    MobTraversalProfile.BREEZE),
-            Map.entry(EntityType.COPPER_GOLEM,
-                    MobTraversalProfile.COPPER_GOLEM),
-            Map.entry(EntityType.ALLAY,
-                    MobTraversalProfile.ALLAY),
-            Map.entry(EntityType.WITHER,
-                    MobTraversalProfile.WITHER),
-            Map.entry(EntityType.VEX,
-                    MobTraversalProfile.VEX),
-            Map.entry(EntityType.HAPPY_GHAST,
-                    MobTraversalProfile.HAPPY_GHAST),
-            Map.entry(EntityType.VILLAGER,
-                    MobTraversalProfile.VILLAGER),
-            Map.entry(EntityType.WANDERING_TRADER,
-                    MobTraversalProfile.VILLAGER),
-            Map.entry(EntityType.CAMEL,
-                    MobTraversalProfile.CAMEL),
-            Map.entry(EntityType.CAMEL_HUSK,
-                    MobTraversalProfile.CAMEL),
-            Map.entry(EntityType.SPIDER,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.CAVE_SPIDER,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.SILVERFISH,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.ENDERMITE,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.CREEPER,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.WITCH,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.PILLAGER,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.EVOKER,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.ILLUSIONER,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.VINDICATOR,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.SLIME,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.MAGMA_CUBE,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.SULFUR_CUBE,
-                    MobTraversalProfile.FLOATING_DEFAULT),
-            Map.entry(EntityType.COD,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.SALMON,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.PUFFERFISH,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.TROPICAL_FISH,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.SQUID,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.GLOW_SQUID,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.GUARDIAN,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.ELDER_GUARDIAN,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.TADPOLE,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.DOLPHIN,
-                    MobTraversalProfile.WATER_ANIMAL),
-            Map.entry(EntityType.NAUTILUS,
-                    MobTraversalProfile.NAUTILUS),
-            Map.entry(EntityType.ZOMBIE_NAUTILUS,
-                    MobTraversalProfile.NAUTILUS),
-            Map.entry(EntityType.AXOLOTL,
-                    MobTraversalProfile.AXOLOTL),
-            Map.entry(EntityType.DROWNED,
-                    MobTraversalProfile.AMPHIBIOUS),
-            Map.entry(EntityType.TURTLE,
-                    MobTraversalProfile.TURTLE),
-            Map.entry(EntityType.FROG,
-                    MobTraversalProfile.FROG),
-            Map.entry(EntityType.COW,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.SHEEP,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.PIG,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.HORSE,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.DONKEY,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.MULE,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.RABBIT,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.ARMADILLO,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.LLAMA,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.TRADER_LLAMA,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.MOOSHROOM,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.CAT,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.OCELOT,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.PANDA,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.POLAR_BEAR,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.SKELETON_HORSE,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.ZOMBIE_HORSE,
-                    MobTraversalProfile.FLOATING_ANIMAL),
-            Map.entry(EntityType.HOGLIN,
-                    MobTraversalProfile.ANIMAL));
 
     public static MobTraversalProfile forEntityType(EntityType entityType) {
         if (entityType == null) throw new IllegalArgumentException("entityType");
         return PROFILES.getOrDefault(entityType, MobTraversalProfile.DEFAULT);
+    }
+
+    private static Map<EntityType, MobTraversalProfile> profiles() {
+        Map<EntityType, MobTraversalProfile> profiles = new HashMap<>();
+        assign(profiles, MobTraversalProfile.STRIDER, EntityType.STRIDER);
+        assign(profiles, MobTraversalProfile.BLAZE, EntityType.BLAZE);
+        assign(profiles, MobTraversalProfile.ENDERMAN, EntityType.ENDERMAN);
+        assign(profiles, MobTraversalProfile.WARDEN, EntityType.WARDEN);
+        assign(profiles, MobTraversalProfile.CREAKING, EntityType.CREAKING);
+        assign(profiles, MobTraversalProfile.FOX, EntityType.FOX);
+        assign(profiles, MobTraversalProfile.BEE, EntityType.BEE);
+        assign(profiles, MobTraversalProfile.PARROT, EntityType.PARROT);
+        assign(profiles, MobTraversalProfile.SNIFFER, EntityType.SNIFFER);
+        assign(profiles, MobTraversalProfile.GOAT, EntityType.GOAT);
+        assign(profiles, MobTraversalProfile.WOLF, EntityType.WOLF);
+        assign(profiles, MobTraversalProfile.FROSTBITE, EntityType.FROSTBITE);
+        assign(profiles, MobTraversalProfile.CHICKEN, EntityType.CHICKEN);
+        assign(profiles, MobTraversalProfile.RAVAGER, EntityType.RAVAGER);
+        assign(profiles, MobTraversalProfile.WITHER_SKELETON, EntityType.WITHER_SKELETON);
+        assign(profiles, MobTraversalProfile.ZOMBIFIED_PIGLIN, EntityType.ZOMBIFIED_PIGLIN);
+        assign(profiles, MobTraversalProfile.PIGLIN, EntityType.PIGLIN, EntityType.PIGLIN_BRUTE);
+        assign(profiles, MobTraversalProfile.BREEZE, EntityType.BREEZE);
+        assign(profiles, MobTraversalProfile.COPPER_GOLEM, EntityType.COPPER_GOLEM);
+        assign(profiles, MobTraversalProfile.ALLAY, EntityType.ALLAY);
+        assign(profiles, MobTraversalProfile.WITHER, EntityType.WITHER);
+        assign(profiles, MobTraversalProfile.VEX, EntityType.VEX);
+        assign(profiles, MobTraversalProfile.HAPPY_GHAST, EntityType.HAPPY_GHAST);
+        assign(profiles, MobTraversalProfile.VILLAGER, EntityType.VILLAGER, EntityType.WANDERING_TRADER);
+        assign(profiles, MobTraversalProfile.CAMEL, EntityType.CAMEL, EntityType.CAMEL_HUSK);
+        assign(profiles, MobTraversalProfile.FLOATING_DEFAULT,
+                EntityType.SPIDER, EntityType.CAVE_SPIDER, EntityType.SILVERFISH, EntityType.ENDERMITE,
+                EntityType.CREEPER, EntityType.WITCH, EntityType.PILLAGER, EntityType.EVOKER,
+                EntityType.ILLUSIONER, EntityType.VINDICATOR, EntityType.SLIME, EntityType.MAGMA_CUBE,
+                EntityType.SULFUR_CUBE);
+        assign(profiles, MobTraversalProfile.WATER_ANIMAL,
+                EntityType.COD, EntityType.SALMON, EntityType.PUFFERFISH, EntityType.TROPICAL_FISH,
+                EntityType.SQUID, EntityType.GLOW_SQUID, EntityType.GUARDIAN, EntityType.ELDER_GUARDIAN,
+                EntityType.TADPOLE, EntityType.DOLPHIN);
+        assign(profiles, MobTraversalProfile.NAUTILUS, EntityType.NAUTILUS, EntityType.ZOMBIE_NAUTILUS);
+        assign(profiles, MobTraversalProfile.AXOLOTL, EntityType.AXOLOTL);
+        assign(profiles, MobTraversalProfile.AMPHIBIOUS, EntityType.DROWNED);
+        assign(profiles, MobTraversalProfile.TURTLE, EntityType.TURTLE);
+        assign(profiles, MobTraversalProfile.FROG, EntityType.FROG);
+        assign(profiles, MobTraversalProfile.FLOATING_ANIMAL,
+                EntityType.COW, EntityType.SHEEP, EntityType.PIG, EntityType.HORSE, EntityType.DONKEY,
+                EntityType.MULE, EntityType.RABBIT, EntityType.ARMADILLO, EntityType.LLAMA,
+                EntityType.TRADER_LLAMA, EntityType.MOOSHROOM, EntityType.CAT, EntityType.OCELOT,
+                EntityType.PANDA, EntityType.POLAR_BEAR, EntityType.SKELETON_HORSE,
+                EntityType.ZOMBIE_HORSE);
+        assign(profiles, MobTraversalProfile.ANIMAL, EntityType.HOGLIN);
+        return Map.copyOf(profiles);
+    }
+
+    private static void assign(Map<EntityType, MobTraversalProfile> profiles,
+                               MobTraversalProfile profile, EntityType... types) {
+        for (EntityType type : types) {
+            if (profiles.put(type, profile) != null) {
+                throw new IllegalStateException("two profiles for " + type);
+            }
+        }
     }
 }

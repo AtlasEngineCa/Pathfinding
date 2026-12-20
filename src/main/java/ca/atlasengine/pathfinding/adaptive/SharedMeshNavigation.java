@@ -26,10 +26,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Call {@link #tick(long)} once per owning world or server tick to apply
  * idle expiry and promotion hysteresis. Regions are managed through
  * {@link #forgetActor(Object)}, {@link #forgetTarget(Object)},
- * {@link #invalidateWorld(net.minestom.server.instance.block.Block.Getter,
- * long, long)} and {@link #unloadRegion(
- * net.minestom.server.instance.block.Block.Getter, int, int, int)}; what the
- * mesh retains is reported by {@link #status()}.</p>
+ * {@link #invalidateWorld(Block.Getter, long, long)} and
+ * {@link #unloadRegion(Block.Getter, int, int, int)}; what the mesh retains is
+ * reported by {@link #status()}.</p>
  */
 public final class SharedMeshNavigation implements AutoCloseable {
     private final NavigationSystem system;
@@ -41,8 +40,7 @@ public final class SharedMeshNavigation implements AutoCloseable {
     private volatile boolean enabled;
     private volatile boolean closed;
 
-    public SharedMeshNavigation(
-            NavigationSystem system, SharedMeshOptions options) {
+    public SharedMeshNavigation(NavigationSystem system, SharedMeshOptions options) {
         if (system == null || options == null) {
             throw new IllegalArgumentException("system and options");
         }
@@ -56,12 +54,11 @@ public final class SharedMeshNavigation implements AutoCloseable {
      * Plans one request and automatically replaces any previous membership for
      * the same actor.
      *
-     * <p>{@link SharedMeshHandle#source()} states what
-     * answered it: only {@link SharedMeshSource#SHARED_TARGET_FIELD}
-     * came from the mesh, and a {@link NavigationStrategy#PREFER_SHARED}
-     * request falls back to an ordinary search silently and often. A request
-     * that never consulted the mesh reports {@link
-     * SharedMeshSource#UNSHARED_SEARCH}.</p>
+     * <p>{@link SharedMeshHandle#source()} states what answered it: only
+     * {@link SharedMeshSource#SHARED_TARGET_FIELD} came from the mesh, and a
+     * {@link NavigationStrategy#PREFER_SHARED} request falls back to an
+     * ordinary search silently and often. A request that never consulted the
+     * mesh reports {@link SharedMeshSource#UNSHARED_SEARCH}.</p>
      *
      * <p>Close the returned handle when the actor despawns, dies, changes
      * target, or no longer needs navigation.</p>
@@ -70,16 +67,14 @@ public final class SharedMeshNavigation implements AutoCloseable {
         if (request == null) throw new IllegalArgumentException("request");
         if (closed) throw new IllegalStateException("shared mesh is closed");
         SharedMeshCoordinator current = coordinator;
-        if (!enabled
-                || request.strategy() == NavigationStrategy.INDIVIDUAL_ONLY) {
+        if (!enabled || request.strategy() == NavigationStrategy.INDIVIDUAL_ONLY) {
             current.removeActor(request.actorKey());
             return unshared(request);
         }
         SharedMeshHandle handle;
         try {
             handle = current.request(
-                    request.actorKey(), request.targetKey(),
-                    request.worldRevision(), request.currentTick(),
+                    request.actorKey(), request.targetKey(), request.worldRevision(), request.currentTick(),
                     request.search());
         } catch (IllegalStateException switchedOff) {
             // The kill switch closed this coordinator between the read above
@@ -87,9 +82,7 @@ public final class SharedMeshNavigation implements AutoCloseable {
             return unshared(request);
         }
         meshRequests.incrementAndGet();
-        if (handle.source() == SharedMeshSource.SHARED_TARGET_FIELD) {
-            sharedPlans.incrementAndGet();
-        }
+        if (handle.source() == SharedMeshSource.SHARED_TARGET_FIELD) sharedPlans.incrementAndGet();
         return handle;
     }
 
@@ -98,20 +91,15 @@ public final class SharedMeshNavigation implements AutoCloseable {
      * movement, membership replacement, shared-plan application, and cleanup.
      * A disabled mesh still returns a working pursuit that plans individually.
      */
-    public SharedMeshPursuit pursue(
-            Entity actor, Entity target, long worldRevision,
-            long currentTick) {
-        return pursue(actor, target, worldRevision, currentTick,
-                List.of(), NavigationModifiers.NONE);
+    public SharedMeshPursuit pursue(Entity actor, Entity target, long worldRevision, long currentTick) {
+        return pursue(actor, target, worldRevision, currentTick, List.of(), NavigationModifiers.NONE);
     }
 
     public SharedMeshPursuit pursue(
             Entity actor, Entity target, long worldRevision, long currentTick,
-            List<NavigationInfluence> influences,
-            NavigationModifiers modifiers) {
+            List<NavigationInfluence> influences, NavigationModifiers modifiers) {
         return new SharedMeshPursuit(
-                system, actor, target, worldRevision, currentTick,
-                influences, modifiers);
+                system, actor, target, worldRevision, currentTick, influences, modifiers);
     }
 
     /**
@@ -120,8 +108,8 @@ public final class SharedMeshNavigation implements AutoCloseable {
      * <p>{@code currentTick} is a tick <em>id</em>, not a timestamp: it is
      * compared against {@link SharedMeshPolicy#targetIdleTicks()} and
      * {@link SharedMeshPolicy#regionIdleTicks()}, and a pursuit swallows a
-     * repeated id so a mob is never walked twice. This is not
-     * Minestom's {@link net.minestom.server.Tickable}, whose argument is a
+     * repeated id so a mob is never walked twice. This is not Minestom's
+     * {@link net.minestom.server.Tickable}, whose argument is a
      * millisecond timestamp; feeding milliseconds here would expire retained
      * routes about fifty times too early and break that de-duplication.</p>
      */
@@ -140,14 +128,12 @@ public final class SharedMeshNavigation implements AutoCloseable {
     }
 
     /** Drops retained topology of one world after relevant block changes. */
-    public void invalidateWorld(
-            Block.Getter blocks, long newWorldRevision, long currentTick) {
+    public void invalidateWorld(Block.Getter blocks, long newWorldRevision, long currentTick) {
         coordinator.invalidateWorld(blocks, newWorldRevision, currentTick);
     }
 
     /** Drops one unloaded regional cell, leaving other cells untouched. */
-    public void unloadRegion(
-            Block.Getter blocks, int regionX, int regionY, int regionZ) {
+    public void unloadRegion(Block.Getter blocks, int regionX, int regionY, int regionZ) {
         coordinator.unloadRegion(blocks, regionX, regionY, regionZ);
     }
 
@@ -185,8 +171,7 @@ public final class SharedMeshNavigation implements AutoCloseable {
 
     public SharedMeshStatus status() {
         return new SharedMeshStatus(enabled, policy, coordinator.stats(),
-                meshRequests.get(), sharedPlans.get(),
-                bypassedRequests.get());
+                meshRequests.get(), sharedPlans.get(), bypassedRequests.get());
     }
 
     @Override
@@ -198,18 +183,13 @@ public final class SharedMeshNavigation implements AutoCloseable {
 
     private SharedMeshHandle unshared(SharedMeshRequest request) {
         bypassedRequests.incrementAndGet();
-        system.metrics().adaptiveDispatch(
-                SharedMeshSource.UNSHARED_SEARCH);
-        CompletableFuture<NavigationPlan> plan = system.planLatest(
-                request.actorKey(), request.search());
-        return new SharedMeshHandle(
-                request.actorKey(), request.targetKey(),
-                SharedMeshSource.UNSHARED_SEARCH, plan,
-                () -> plan.cancel(true));
+        system.metrics().adaptiveDispatch(SharedMeshSource.UNSHARED_SEARCH);
+        CompletableFuture<NavigationPlan> plan = system.planLatest(request.actorKey(), request.search());
+        return new SharedMeshHandle(request.actorKey(), request.targetKey(),
+                SharedMeshSource.UNSHARED_SEARCH, plan, () -> plan.cancel(true));
     }
 
     private SharedMeshCoordinator newCoordinator() {
-        return new SharedMeshCoordinator(
-                system::planLatest, policy, system.metrics());
+        return new SharedMeshCoordinator(system::planLatest, policy, system.metrics());
     }
 }

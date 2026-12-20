@@ -30,8 +30,7 @@ public final class NavigationModifiers {
     private final Boolean pathToTargetsBelowSurface;
 
     private NavigationModifiers(Builder builder) {
-        terrainCosts = Collections.unmodifiableMap(
-                new EnumMap<>(builder.terrainCosts));
+        terrainCosts = Collections.unmodifiableMap(new EnumMap<>(builder.terrainCosts));
         canPassDoors = builder.canPassDoors;
         canOpenDoors = builder.canOpenDoors;
         blockManipulation = builder.blockManipulation;
@@ -49,34 +48,31 @@ public final class NavigationModifiers {
 
     public NavigationProfile applyTo(NavigationProfile base) {
         if (base == null) throw new IllegalArgumentException("base");
-        if (terrainCosts.isEmpty() && canPassDoors == null
-                && canOpenDoors == null && blockManipulation == null
-                && canFloat == null
-                && canWalkOverFences == null && avoidSun == null
-                && platformJump == null && climbables == null
+        if (terrainCosts.isEmpty() && canPassDoors == null && canOpenDoors == null
+                && blockManipulation == null && canFloat == null && canWalkOverFences == null
+                && avoidSun == null && platformJump == null && climbables == null
                 && pathToTargetsBelowSurface == null) {
             return base;
         }
         MobTraversalProfile source = base.mobProfile();
-        MobTraversalProfile.Builder mob = MobTraversalProfile
-                .builder(source.name() + "_modified").from(source);
+        MobTraversalProfile.Builder mob =
+                MobTraversalProfile.builder(source.name() + "_modified").from(source);
         terrainCosts.forEach(mob::malus);
         if (canPassDoors != null) mob.canPassDoors(canPassDoors);
-        if (blockManipulation != null) {
-            mob.blockManipulation(blockManipulation);
-        }
+        // Whole-family replacement first, so canOpenDoors refines it rather than being overwritten.
+        if (blockManipulation != null) mob.blockManipulation(blockManipulation);
         if (canOpenDoors != null) mob.canOpenDoors(canOpenDoors);
         if (canFloat != null) mob.canFloat(canFloat);
-        if (canWalkOverFences != null) {
-            mob.canWalkOverFences(canWalkOverFences);
-        }
-        NavigationProfile profile = base.withMobProfile(mob.build())
-                .withGroundCapabilities(
-                        applyCapabilities(base.groundCapabilities()));
+        if (canWalkOverFences != null) mob.canWalkOverFences(canWalkOverFences);
+
+        GroundCapabilities ground = base.groundCapabilities();
+        if (platformJump != null) ground = ground.withPlatformJump(platformJump);
+        if (climbables != null) ground = ground.withClimbables(climbables);
+
+        NavigationProfile profile = base.withMobProfile(mob.build()).withGroundCapabilities(ground);
         if (avoidSun != null) profile = profile.withAvoidSun(avoidSun);
         if (pathToTargetsBelowSurface != null) {
-            profile = profile.withPathToTargetsBelowSurface(
-                    pathToTargetsBelowSurface);
+            profile = profile.withPathToTargetsBelowSurface(pathToTargetsBelowSurface);
         }
         return profile;
     }
@@ -85,15 +81,8 @@ public final class NavigationModifiers {
         return new Builder();
     }
 
-    private GroundCapabilities applyCapabilities(GroundCapabilities base) {
-        GroundCapabilities result = platformJump == null
-                ? base : base.withPlatformJump(platformJump);
-        return climbables == null ? result : result.withClimbables(climbables);
-    }
-
     public static final class Builder {
-        private final EnumMap<TerrainType, Double> terrainCosts =
-                new EnumMap<>(TerrainType.class);
+        private final EnumMap<TerrainType, Double> terrainCosts = new EnumMap<>(TerrainType.class);
         private Boolean canPassDoors;
         private Boolean canOpenDoors;
         private BlockManipulationCapabilities blockManipulation;
@@ -130,12 +119,8 @@ public final class NavigationModifiers {
          * the lifetime of one request. A later {@link #canOpenDoors(boolean)}
          * still refines the door family on top of this.
          */
-        public Builder blockManipulation(
-                BlockManipulationCapabilities capabilities) {
-            if (capabilities == null) {
-                throw new IllegalArgumentException(
-                        "block manipulation capabilities");
-            }
+        public Builder blockManipulation(BlockManipulationCapabilities capabilities) {
+            if (capabilities == null) throw new IllegalArgumentException("block manipulation capabilities");
             blockManipulation = capabilities;
             return this;
         }
@@ -155,21 +140,15 @@ public final class NavigationModifiers {
             return this;
         }
 
-        public Builder platformJump(
-                PlatformJumpCapabilities capabilities) {
-            if (capabilities == null) {
-                throw new IllegalArgumentException(
-                        "platform jump capabilities");
-            }
+        public Builder platformJump(PlatformJumpCapabilities capabilities) {
+            if (capabilities == null) throw new IllegalArgumentException("platform jump capabilities");
             platformJump = capabilities;
             return this;
         }
 
         /** Enables or disables intentional routes through climbable blocks. */
         public Builder climbables(ClimbableCapabilities capabilities) {
-            if (capabilities == null) {
-                throw new IllegalArgumentException("climbable capabilities");
-            }
+            if (capabilities == null) throw new IllegalArgumentException("climbable capabilities");
             climbables = capabilities;
             return this;
         }

@@ -1,6 +1,6 @@
 package ca.atlasengine.pathfinding.metrics;
 
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntToLongFunction;
 
@@ -12,9 +12,7 @@ import java.util.function.IntToLongFunction;
  * above. Quantiles are therefore exact to a factor of two and always round up,
  * so a reported tail is never optimistic.</p>
  */
-public record LatencyDistribution(
-        long count, long totalMicros, long maximumMicros,
-        List<Long> bucketCounts) {
+public record LatencyDistribution(long count, long totalMicros, long maximumMicros, List<Long> bucketCounts) {
 
     public static final int BUCKETS = 32;
 
@@ -29,16 +27,9 @@ public record LatencyDistribution(
         return of(new long[BUCKETS], 0, 0);
     }
 
-    static LatencyDistribution of(
-            long[] counts, long totalMicros, long maximumMicros) {
-        List<Long> boxed = new ArrayList<>(BUCKETS);
-        long count = 0;
-        for (long bucket : counts) {
-            boxed.add(bucket);
-            count += bucket;
-        }
-        return new LatencyDistribution(
-                count, totalMicros, maximumMicros, boxed);
+    static LatencyDistribution of(long[] counts, long totalMicros, long maximumMicros) {
+        return new LatencyDistribution(Arrays.stream(counts).sum(), totalMicros, maximumMicros,
+                Arrays.stream(counts).boxed().toList());
     }
 
     static int bucketOf(long micros) {
@@ -104,14 +95,11 @@ public record LatencyDistribution(
         long[] delta = new long[BUCKETS];
         long highest = 0;
         for (int index = 0; index < BUCKETS; index++) {
-            delta[index] = Math.max(0,
-                    bucketCounts.get(index) - earlier.bucketCounts.get(index));
+            delta[index] = Math.max(0, bucketCounts.get(index) - earlier.bucketCounts.get(index));
             if (delta[index] > 0) {
-                highest = Math.min(maximumMicros,
-                        bucketUpperBoundMicros(index));
+                highest = Math.min(maximumMicros, bucketUpperBoundMicros(index));
             }
         }
-        return of(delta, Math.max(0, totalMicros - earlier.totalMicros),
-                highest);
+        return of(delta, Math.max(0, totalMicros - earlier.totalMicros), highest);
     }
 }

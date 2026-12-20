@@ -26,7 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  *
  * <p>The expected rows preserve the routes this library produced before
  * openables were read in their swung state, except where the swing model or
- * physical head clearance deliberately changes them.</p>
+ * physical clearance deliberately changes them: a trapdoor closed across the
+ * upper half of a cell is climbed over rather than walked into.</p>
  */
 class OpenableSwingCorpusTest {
     private static final BoundingBox[] BOXES = {
@@ -182,7 +183,7 @@ class OpenableSwingCorpusTest {
             "iron_door|w1.4|PARTIAL;0,1,0",
             "trapdoor_east_bottom|w0.6|FOUND;0,1,0;1,1,0;2,1,0;3,1,0;4,1,0;5,1,0;6,1,0",
             "trapdoor_east_bottom|w1.4|PARTIAL;0,1,0",
-            "trapdoor_north_top|w0.6|FOUND;0,1,0;1,1,0;2,1,0;3,1,0;4,1,0;5,1,0;6,1,0",
+            "trapdoor_north_top|w0.6|FOUND;0,1,0;1,1,0;2,1,0;3,2,0;4,1,0;5,1,0;6,1,0",
             "trapdoor_north_top|w1.4|PARTIAL;0,1,0",
             "trapdoor_open_east|w0.6|FOUND;0,1,0;1,1,0;2,1,0;3,1,0;4,1,0;5,1,0;6,1,0",
             "trapdoor_open_east|w1.4|PARTIAL;0,1,0",
@@ -221,7 +222,7 @@ class OpenableSwingCorpusTest {
             "iron_door|w1.4|PARTIAL;0,1,0",
             "trapdoor_east_bottom|w0.6|FOUND;0,1,0;1,1,0;2,1,0;3,1,0;4,1,0;5,1,0;6,1,0",
             "trapdoor_east_bottom|w1.4|PARTIAL;0,1,0",
-            "trapdoor_north_top|w0.6|FOUND;0,1,0;1,1,0;2,1,0;3,1,0;4,1,0;5,1,0;6,1,0",
+            "trapdoor_north_top|w0.6|FOUND;0,1,0;1,1,0;2,1,0;3,2,0;4,1,0;5,1,0;6,1,0",
             "trapdoor_north_top|w1.4|PARTIAL;0,1,0",
             "trapdoor_open_east|w0.6|FOUND;0,1,0;1,1,0;2,1,0;3,1,0;4,1,0;5,1,0;6,1,0",
             "trapdoor_open_east|w1.4|PARTIAL;0,1,0",

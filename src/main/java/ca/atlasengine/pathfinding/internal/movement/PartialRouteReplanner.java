@@ -39,18 +39,16 @@ public final class PartialRouteReplanner {
         partialSegmentStartDistance = distanceToTarget;
     }
 
-    /**
-     * Doubles the search budget.
-     */
+    /** Doubles the search budget. */
     public void widen() {
-        searchRangeMultiplier = Math.min(MAX_SEARCH_RANGE_MULTIPLIER,
-                searchRangeMultiplier * 2);
+        searchRangeMultiplier = Math.min(MAX_SEARCH_RANGE_MULTIPLIER, searchRangeMultiplier * 2);
     }
 
     /**
-     * Chains bounded partial searches for long routes. A nearby
-     * unreachable target remains terminal, and an identical partial endpoint
-     * is never submitted twice, preventing autonomous retry loops.
+     * Chains bounded partial searches for long routes. A nearby target a
+     * search proved unreachable remains terminal, one it merely ran out of
+     * budget for earns a wider search, and an identical partial endpoint is
+     * never submitted twice, preventing autonomous retry loops.
      *
      * <p>The terminal radius reads a straight line, so it only answers a
      * search for which a straight line is the right measure. A search whose
@@ -63,21 +61,36 @@ public final class PartialRouteReplanner {
      */
     public Continuation continueLongPartialRoute(
             Point position, Point target, List<PathNode> nodes, PathStop stop) {
+        return continueLongPartialRoute(position, target, nodes, stop, true);
+    }
+
+    /**
+     * @param routeConsumed whether the follower stands at the end of the route
+     *                      being judged. A wider search for a budget that ran
+     *                      out waits for that: asked for while the route is
+     *                      still being walked, it would land in the middle of
+     *                      whatever the follower is doing to finish it.
+     */
+    public Continuation continueLongPartialRoute(
+            Point position, Point target, List<PathNode> nodes, PathStop stop, boolean routeConsumed) {
         if (target == null || nodes.isEmpty()) return Continuation.STOP;
         double remaining = position.distance(target);
         if ((remaining <= 8 && !budgetBound(stop, nodes, remaining))
                 || partialSegmentStartDistance - remaining < 2) {
-            if (target.y() - position.y() > VERTICAL_DETOUR_RISE
-                    && searchRangeMultiplier < MAX_SEARCH_RANGE_MULTIPLIER) {
+            // Only an emptied frontier proves there is no way on. A search
+            // that ran out of length or of visits has just not looked far
+            // enough, and a target is not written off on that before the
+            // widest search allowed has had its turn.
+            if (searchRangeMultiplier < MAX_SEARCH_RANGE_MULTIPLIER
+                    && (routeConsumed && (stop == PathStop.FRONTIER_TRUNCATED || stop == PathStop.LENGTH_BOUNDED)
+                    || target.y() - position.y() > VERTICAL_DETOUR_RISE)) {
                 return Continuation.WIDEN;
             }
             return Continuation.STOP;
         }
         PathNode endpoint = nodes.getLast();
-        Point graphEndpoint = new Vec(
-                endpoint.graphX(), endpoint.graphY(), endpoint.graphZ());
-        if (lastPartialEndpoint != null
-                && lastPartialEndpoint.distance(graphEndpoint) < 1.0e-9) {
+        Point graphEndpoint = new Vec(endpoint.graphX(), endpoint.graphY(), endpoint.graphZ());
+        if (graphEndpoint.equals(lastPartialEndpoint)) {
             return Continuation.STOP;
         }
         lastPartialEndpoint = graphEndpoint;
@@ -101,18 +114,15 @@ public final class PartialRouteReplanner {
      * because it had nowhere better to go, not because eight blocks of
      * straight line understated the walk.</p>
      */
-    private static boolean budgetBound(
-            PathStop stop, List<PathNode> nodes, double remaining) {
-        return stop == PathStop.FRONTIER_TRUNCATED
-                && RouteLength.of(nodes) > remaining;
+    private static boolean budgetBound(PathStop stop, List<PathNode> nodes, double remaining) {
+        return stop == PathStop.FRONTIER_TRUNCATED && RouteLength.of(nodes) > remaining;
     }
 
     public boolean shouldExpandVerticalDetour(PathResult path, Point target) {
         if (target == null || path.nodes().isEmpty()
                 || searchRangeMultiplier >= MAX_SEARCH_RANGE_MULTIPLIER) return false;
         PathNode endpoint = path.nodes().getLast();
-        double horizontal = Math.hypot(
-                endpoint.x() - target.x(), endpoint.z() - target.z());
+        double horizontal = Math.hypot(endpoint.x() - target.x(), endpoint.z() - target.z());
         return target.y() - endpoint.y() > VERTICAL_DETOUR_RISE && horizontal < 4;
     }
 }

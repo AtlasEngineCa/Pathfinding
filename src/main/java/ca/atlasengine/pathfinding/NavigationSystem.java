@@ -45,6 +45,7 @@ public final class NavigationSystem implements AutoCloseable {
     private final ControllerSchedulingOptions controllerOptions;
     private final SharedMeshNavigation sharedMesh;
     private volatile EventNode<NavigationEvent> events;
+    /** Given to every controller up front; silent until {@link #eventNode()} is first asked for. */
     private final NavigationEventSink sink = new NavigationEventSink() {
         @Override
         public boolean listening(Class<? extends NavigationEvent> type) {
@@ -64,24 +65,20 @@ public final class NavigationSystem implements AutoCloseable {
      * notified.
      */
     private final Set<EntityNavigationController> controllers =
-            Collections.synchronizedSet(
-                    Collections.newSetFromMap(new WeakHashMap<>()));
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private final NavigationMetrics metrics;
     private final double movementPerTick;
+    private volatile boolean closed;
 
     private NavigationSystem(Builder builder) {
-        metrics = builder.metrics == null
-                ? new NavigationMetrics() : builder.metrics;
-        service = new AsyncEntityPathfindingService(
-                builder.parallelism, builder.queueCapacity, metrics);
+        metrics = builder.metrics == null ? new NavigationMetrics() : builder.metrics;
+        service = new AsyncEntityPathfindingService(builder.parallelism, builder.queueCapacity, metrics);
         controllerOptions = new ControllerSchedulingOptions(
                 builder.maximumDeferredControllerRequests,
-                Math.min(builder.maximumConcurrentControllerSearches,
-                        builder.parallelism),
+                Math.min(builder.maximumConcurrentControllerSearches, builder.parallelism),
                 builder.minimumSearchStallTicks,
                 builder.shedBackoffTicks);
-        controllerScheduler = new ControllerPathScheduler(
-                service, controllerOptions);
+        controllerScheduler = new ControllerPathScheduler(service, controllerOptions);
         sharedMesh = new SharedMeshNavigation(this, builder.sharedMesh);
         movementPerTick = builder.movementPerTick;
     }
@@ -120,8 +117,7 @@ public final class NavigationSystem implements AutoCloseable {
         private NavigationProfile profile;
         private int reachRange;
         private double movementPerTick = NavigationSystem.this.movementPerTick;
-        private MovementExecutionMode executionMode =
-                MovementExecutionMode.PHYSICS_VELOCITY;
+        private MovementExecutionMode executionMode = MovementExecutionMode.PHYSICS_VELOCITY;
         private RandomGenerator startNodeRandom;
 
         private ControllerBuilder(Entity entity) {
@@ -148,10 +144,7 @@ public final class NavigationSystem implements AutoCloseable {
         }
 
         public ControllerBuilder movementPerTick(double value) {
-            if (!Double.isFinite(value) || value <= 0) {
-                throw new IllegalArgumentException("movementPerTick");
-            }
-            movementPerTick = value;
+            movementPerTick = positiveSpeed(value);
             return this;
         }
 
@@ -173,12 +166,15 @@ public final class NavigationSystem implements AutoCloseable {
 
         public EntityNavigationController build() {
             boolean builtin = profile == null;
-            return track(new EntityNavigationController(entity, metrics,
+            EntityNavigationController controller = new EntityNavigationController(entity, metrics,
                     builtin ? BuiltinNavigationProfiles.forEntity(entity) : profile,
                     movementPerTick, builtin, executionMode, reachRange,
                     startNodeRandom != null ? startNodeRandom
                             : NavigationRequestFactory.entityRandomOrNull(entity),
-                    controllerScheduler::submitLatest, controllerOptions));
+                    controllerScheduler::submitLatest, controllerOptions);
+            controller.eventSink(sink);
+            controllers.add(controller);
+            return controller;
         }
     }
 
@@ -201,22 +197,19 @@ public final class NavigationSystem implements AutoCloseable {
     /** Computes an immutable plan that can be cached or fed to a follower. */
     public CompletableFuture<NavigationPlan> plan(NavigationRequest request) {
         if (request == null) throw new IllegalArgumentException("request");
-        return service.submit(request).thenApply(result ->
-                NavigationPlan.from(request, result));
+        return service.submit(request).thenApply(result -> NavigationPlan.from(request, result));
     }
 
     /** Advanced coalescing request API, normally keyed by entity UUID. */
-    public CompletableFuture<PathResult> submitLatest(
-            Object key, NavigationRequest request) {
+    public CompletableFuture<PathResult> submitLatest(Object key, NavigationRequest request) {
         return service.submitLatest(key, request);
     }
 
     /** Coalescing variant of {@link #plan(NavigationRequest)}. */
-    public CompletableFuture<NavigationPlan> planLatest(
-            Object key, NavigationRequest request) {
+    public CompletableFuture<NavigationPlan> planLatest(Object key, NavigationRequest request) {
         if (request == null) throw new IllegalArgumentException("request");
-        return controllerScheduler.submitLatest(key, request, 10).thenApply(result ->
-                NavigationPlan.from(request, result));
+        return controllerScheduler.submitLatest(key, request, 10)
+                .thenApply(result -> NavigationPlan.from(request, result));
     }
 
     /**
@@ -247,13 +240,6 @@ public final class NavigationSystem implements AutoCloseable {
         return controllerScheduler.deferredCount();
     }
 
-    private EntityNavigationController track(
-            EntityNavigationController controller) {
-        controllers.add(controller);
-        if (events != null) controller.eventSink(sink);
-        return controller;
-    }
-
     /**
      * Navigation events from every controller this system owns.
      *
@@ -271,13 +257,6 @@ public final class NavigationSystem implements AutoCloseable {
         if (events == null) {
             events = EventNode.type("navigation-" + hashCode(),
                     EventFilter.from(NavigationEvent.class, null, null));
-            List<EntityNavigationController> existing;
-            synchronized (controllers) {
-                existing = List.copyOf(controllers);
-            }
-            for (EntityNavigationController controller : existing) {
-                controller.eventSink(sink);
-            }
         }
         return events;
     }
@@ -308,15 +287,17 @@ public final class NavigationSystem implements AutoCloseable {
      *
      * <p>Only controllers whose entity is in {@code instance} react, and they
      * replan on their own next tick whichever thread applied the change.
-     * Returns the registered listener so it can be removed.</p>
+     * Returns the registered listener so it can be removed. Once this system
+     * is closed the listener removes itself on the instance's next block
+     * change.</p>
      */
-    public EventListener<InstanceBlockUpdateEvent> watchBlockChanges(
-            Instance instance) {
+    public EventListener<InstanceBlockUpdateEvent> watchBlockChanges(Instance instance) {
         if (instance == null) throw new IllegalArgumentException("instance");
         EventListener<InstanceBlockUpdateEvent> listener =
-                EventListener.of(InstanceBlockUpdateEvent.class,
-                        event -> notifyBlockChanged(
-                                instance, event.getBlockPosition()));
+                EventListener.builder(InstanceBlockUpdateEvent.class)
+                        .expireWhen(event -> closed)
+                        .handler(event -> notifyBlockChanged(instance, event.getBlockPosition()))
+                        .build();
         instance.eventNode().addListener(listener);
         return listener;
     }
@@ -355,29 +336,33 @@ public final class NavigationSystem implements AutoCloseable {
 
     @Override
     public void close() {
-        // The worker pool must be shut down even if coordinator teardown
-        // fails, or a failure there would leak the whole pool.
-        try {
+        closed = true;
+        // Resources close last to first whatever fails before them, so a
+        // failed coordinator or scheduler teardown cannot leak the worker pool.
+        try (service; controllerScheduler) {
             sharedMesh.close();
-        } finally {
-            try {
-                controllerScheduler.close();
-            } finally {
-                service.close();
-            }
         }
     }
 
+    private static int positive(int value, String name) {
+        if (value <= 0) throw new IllegalArgumentException(name);
+        return value;
+    }
+
+    private static double positiveSpeed(double movementPerTick) {
+        if (!Double.isFinite(movementPerTick) || movementPerTick <= 0) {
+            throw new IllegalArgumentException("movementPerTick");
+        }
+        return movementPerTick;
+    }
+
     public static final class Builder {
-        private int parallelism = Math.max(1, Math.min(8,
-                Runtime.getRuntime().availableProcessors() / 2));
+        private int parallelism = Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, 8);
         private int queueCapacity = 256;
         private int maximumDeferredControllerRequests = 16_384;
         private int maximumConcurrentControllerSearches = Integer.MAX_VALUE;
-        private int minimumSearchStallTicks =
-                ControllerSchedulingOptions.DEFAULT_MINIMUM_SEARCH_STALL_TICKS;
-        private int shedBackoffTicks =
-                ControllerSchedulingOptions.DEFAULT_SHED_BACKOFF_TICKS;
+        private int minimumSearchStallTicks = ControllerSchedulingOptions.DEFAULT_MINIMUM_SEARCH_STALL_TICKS;
+        private int shedBackoffTicks = ControllerSchedulingOptions.DEFAULT_SHED_BACKOFF_TICKS;
         private double movementPerTick = 0.2;
         private SharedMeshOptions sharedMesh = SharedMeshOptions.DISABLED;
         private NavigationMetrics metrics;
@@ -386,53 +371,41 @@ public final class NavigationSystem implements AutoCloseable {
         }
 
         public Builder parallelism(int value) {
-            if (value <= 0) throw new IllegalArgumentException("parallelism");
-            parallelism = value;
+            parallelism = positive(value, "parallelism");
             return this;
         }
 
         public Builder queueCapacity(int value) {
-            if (value <= 0) throw new IllegalArgumentException("queueCapacity");
-            queueCapacity = value;
+            queueCapacity = positive(value, "queueCapacity");
             return this;
         }
 
         /** Maximum controller replans retained before lower-priority work sheds. */
         public Builder maximumDeferredControllerRequests(int value) {
-            if (value <= 0) throw new IllegalArgumentException(
-                    "maximumDeferredControllerRequests");
-            maximumDeferredControllerRequests = value;
+            maximumDeferredControllerRequests = positive(value, "maximumDeferredControllerRequests");
             return this;
         }
 
         /** Controller searches admitted concurrently; worker parallelism remains the hard cap. */
         public Builder maximumConcurrentControllerSearches(int value) {
-            if (value <= 0) throw new IllegalArgumentException(
-                    "maximumConcurrentControllerSearches");
-            maximumConcurrentControllerSearches = value;
+            maximumConcurrentControllerSearches = positive(value, "maximumConcurrentControllerSearches");
             return this;
         }
 
         /** Minimum controller wait before an apparently lost search is replaced. */
         public Builder minimumSearchStallTicks(int value) {
-            if (value <= 0) throw new IllegalArgumentException(
-                    "minimumSearchStallTicks");
-            minimumSearchStallTicks = value;
+            minimumSearchStallTicks = positive(value, "minimumSearchStallTicks");
             return this;
         }
 
         /** Retry delay after the bounded execution layer sheds an admitted search. */
         public Builder shedBackoffTicks(int value) {
-            if (value <= 0) throw new IllegalArgumentException("shedBackoffTicks");
-            shedBackoffTicks = value;
+            shedBackoffTicks = positive(value, "shedBackoffTicks");
             return this;
         }
 
         public Builder movementPerTick(double value) {
-            if (!Double.isFinite(value) || value <= 0) {
-                throw new IllegalArgumentException("movementPerTick");
-            }
-            movementPerTick = value;
+            movementPerTick = positiveSpeed(value);
             return this;
         }
 

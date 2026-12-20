@@ -2,7 +2,6 @@ package ca.atlasengine.pathfinding.terrain;
 
 import net.minestom.server.instance.block.Block;
 
-import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -14,20 +13,34 @@ import java.util.Map;
  */
 final class BlockTerrainClassification implements TerrainClassification {
     private final Map<Block, TerrainType> declared;
-    private final Map<Integer, TerrainType> byId;
+    private final TerrainType[] byId;
 
     BlockTerrainClassification(Map<Block, TerrainType> blocks) {
-        declared = Map.copyOf(blocks);
-        Map<Integer, TerrainType> ids = new HashMap<>(declared.size());
-        for (Map.Entry<Block, TerrainType> entry : declared.entrySet()) {
-            ids.put(entry.getKey().id(), entry.getValue());
+        // Checked entry by entry: Map.of(...) throws on containsKey(null) instead of answering.
+        for (Map.Entry<Block, TerrainType> entry : blocks.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                throw new IllegalArgumentException("block classification");
+            }
         }
-        byId = Map.copyOf(ids);
+        declared = Map.copyOf(blocks);
+        int length = declared.keySet().stream().mapToInt(block -> block.id() + 1).max().orElse(0);
+        byId = new TerrainType[length];
+        for (Map.Entry<Block, TerrainType> entry : declared.entrySet()) {
+            int id = entry.getKey().id();
+            TerrainType type = entry.getValue();
+            // Two states of one block share an id, so naming them differently has no single answer.
+            if (byId[id] != null && byId[id] != type) {
+                throw new IllegalArgumentException(entry.getKey().key().asString()
+                        + " is classified as both " + byId[id] + " and " + type);
+            }
+            byId[id] = type;
+        }
     }
 
     @Override
     public TerrainType classify(Block block) {
-        return byId.get(block.id());
+        int id = block.id();
+        return id < byId.length ? byId[id] : null;
     }
 
     @Override
@@ -37,8 +50,7 @@ final class BlockTerrainClassification implements TerrainClassification {
 
     @Override
     public boolean equals(Object object) {
-        return object instanceof BlockTerrainClassification other
-                && declared.equals(other.declared);
+        return object instanceof BlockTerrainClassification other && declared.equals(other.declared);
     }
 
     @Override

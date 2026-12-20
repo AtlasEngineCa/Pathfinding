@@ -34,14 +34,12 @@ public final class PathDebugRenderer {
     private final int perNode;
 
     public PathDebugRenderer() {
-        this(Particle.WAX_ON, Particle.HAPPY_VILLAGER, Particle.FLAME,
-                Particle.ELECTRIC_SPARK, 1);
+        this(Particle.WAX_ON, Particle.HAPPY_VILLAGER, Particle.FLAME, Particle.ELECTRIC_SPARK, 1);
     }
 
-    public PathDebugRenderer(Particle walked, Particle remaining,
-                             Particle current, Particle special, int perNode) {
-        if (walked == null || remaining == null || current == null
-                || special == null || perNode < 1) {
+    public PathDebugRenderer(Particle walked, Particle remaining, Particle current, Particle special,
+                             int perNode) {
+        if (walked == null || remaining == null || current == null || special == null || perNode < 1) {
             throw new IllegalArgumentException("invalid debug renderer");
         }
         this.walked = walked;
@@ -59,8 +57,7 @@ public final class PathDebugRenderer {
     public int render(EntityNavigationController controller) {
         if (controller == null) throw new IllegalArgumentException("controller");
         Instance instance = controller.entity().getInstance();
-        if (instance == null) return 0;
-        return render(instance, controller.nodes(), controller.nodeIndex());
+        return instance == null ? 0 : render(instance, controller.nodes(), controller.nodeIndex());
     }
 
     /**
@@ -77,7 +74,7 @@ public final class PathDebugRenderer {
         for (int index = 0; index < nodes.size(); index++) {
             PathNode node = nodes.get(index);
             Particle particle;
-            if (isSpecial(node)) {
+            if (node.movement() == PathNode.Movement.JUMP || node.movement() == PathNode.Movement.CLIMB) {
                 particle = special;
             } else if (index == nodeIndex) {
                 particle = current;
@@ -87,14 +84,8 @@ public final class PathDebugRenderer {
             // Node positions are entity bottom-center, so lift the marker to
             // where it is visible rather than buried in the floor.
             Point at = new Vec(node.x(), node.y() + 0.15, node.z());
-            instance.sendGroupedPacket(new ParticlePacket(
-                    particle, at, Vec.ZERO, 0f, perNode));
+            instance.sendGroupedPacket(new ParticlePacket(particle, at, Vec.ZERO, 0f, perNode));
         }
         return nodes.size();
-    }
-
-    private static boolean isSpecial(PathNode node) {
-        return node.movement() == PathNode.Movement.JUMP
-                || node.movement() == PathNode.Movement.CLIMB;
     }
 }

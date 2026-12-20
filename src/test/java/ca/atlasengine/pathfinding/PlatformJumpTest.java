@@ -1,6 +1,7 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.internal.JumpArc;
+import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
 import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -604,6 +605,28 @@ class PlatformJumpTest {
                                 PlatformJumpCapabilities jump) {
         return GroundSearches.find(world, start, goal, box, MobTraversalProfile.DEFAULT, 48, 8,
                 GroundCapabilities.STANDARD.withPlatformJump(jump), SearchControl.NONE);
+    }
+
+    /**
+     * A landing cell that holds a climbable is still reached by the jump that
+     * was swept for it; calling the edge a climb hands it to an executor that
+     * walks into the gap.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 2})
+    void jumpTouchingAClimbableIsStillAJump(int vineX) {
+        TestWorld world = islands(2).set(vineX, 1, 0, Block.VINE);
+        GroundCapabilities capabilities = GroundCapabilities.builder()
+                .platformJump(PlatformJumpCapabilities.acrossGaps(1))
+                .climbables(ClimbableCapabilities.STANDARD)
+                .build();
+
+        PathResult result = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(2.5, 1, 0.5), NARROW,
+                MobTraversalProfile.DEFAULT, 16, 8, capabilities, SearchControl.NONE);
+
+        assertTrue(result.found(), result::toString);
+        assertEquals(2, result.nodes().size(), result::toString);
+        assertEquals(PathNode.Movement.JUMP, result.nodes().getLast().movement(), result::toString);
     }
 
     private static TestWorld islands(int landingX) {

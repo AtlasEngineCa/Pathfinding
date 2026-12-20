@@ -11,7 +11,6 @@ import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.instance.block.Block;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,16 +30,9 @@ public final class GroundNodePathfinder {
         GroundNodeEvaluator evaluator;
         if (request.profile().mode() == NavigationMode.AMPHIBIOUS) {
             evaluator = new AmphibiousNodeEvaluator(request, profile, control);
-            if (targets.size() == 1) {
-                Point point = targets.getFirst();
-                targets = List.of(new Vec(point.x(), Math.floor(point.y() + 0.5), point.z()));
-            } else {
-                List<Point> shifted = new ArrayList<>(targets.size());
-                for (Point point : targets) {
-                    shifted.add(new Vec(point.x(), Math.floor(point.y() + 0.5), point.z()));
-                }
-                targets = shifted;
-            }
+            // A swimmer's target is the cell its midpoint is in, not the one its feet round to.
+            targets = targets.stream()
+                    .map(point -> new Vec(point.x(), Math.floor(point.y() + 0.5), point.z())).toList();
         } else {
             evaluator = new GroundNodeEvaluator(request, profile, control);
             if (!request.profile().pathToTargetsBelowSurface()) {
@@ -50,9 +42,8 @@ public final class GroundNodePathfinder {
         return PathSearch.find(evaluator, targets, request.maxPathLength(), request.reachRange(), maxVisited, control);
     }
 
-    private static List<? extends Point> surfaceTargets(NavigationRequest request,
-                                                        List<? extends Point> targets,
-                                                        SearchControl control) {
+    private static List<? extends Point> surfaceTargets(
+            NavigationRequest request, List<? extends Point> targets, SearchControl control) {
         if (targets.size() == 1) {
             return List.of(normalizeGroundTarget(request, targets.getFirst(), control));
         }
@@ -102,12 +93,7 @@ public final class GroundNodePathfinder {
     private static MobTraversalProfile snapshotRailState(NavigationRequest request) {
         MobTraversalProfile profile = request.profile().mobProfile();
         if (profile.currentlyOnRail()) return profile;
-        if (!BlockTraversalData.isRailAt(request.blocks(), request.start())) {
-            return profile;
-        }
-        return MobTraversalProfile.builder(profile.name() + "_on_rail")
-                .from(profile)
-                .currentlyOnRail(true)
-                .build();
+        if (!BlockTraversalData.isRailAt(request.blocks(), request.start())) return profile;
+        return MobTraversalProfile.builder(profile.name() + "_on_rail").from(profile).currentlyOnRail(true).build();
     }
 }

@@ -2,6 +2,8 @@ package ca.atlasengine.pathfinding.profile;
 
 import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 
+import java.util.Objects;
+
 /**
  * Complete high-level navigation selection for an entity family.
  *
@@ -25,26 +27,18 @@ public final class NavigationProfile {
     private final boolean directPathIgnoresFluids;
     private final boolean pathToTargetsBelowSurface;
 
-    private NavigationProfile(NavigationMode mode,
-                              MobTraversalProfile mobProfile,
-                              GroundCapabilities groundCapabilities,
-                              boolean allowBreaching,
-                              boolean prefersShallowWater,
-                              boolean avoidSun,
-                              boolean directPathIgnoresFluids,
-                              boolean pathToTargetsBelowSurface) {
-        if (mode == null || mobProfile == null
-                || groundCapabilities == null) {
+    private NavigationProfile(Builder builder) {
+        if (builder.mode == null || builder.mobProfile == null || builder.groundCapabilities == null) {
             throw new IllegalArgumentException("profile fields");
         }
-        this.mode = mode;
-        this.mobProfile = mobProfile;
-        this.groundCapabilities = groundCapabilities;
-        this.allowBreaching = allowBreaching;
-        this.prefersShallowWater = prefersShallowWater;
-        this.avoidSun = avoidSun;
-        this.directPathIgnoresFluids = directPathIgnoresFluids;
-        this.pathToTargetsBelowSurface = pathToTargetsBelowSurface;
+        this.mode = builder.mode;
+        this.mobProfile = builder.mobProfile;
+        this.groundCapabilities = builder.groundCapabilities;
+        this.allowBreaching = builder.allowBreaching;
+        this.prefersShallowWater = builder.prefersShallowWater;
+        this.avoidSun = builder.avoidSun;
+        this.directPathIgnoresFluids = builder.directPathIgnoresFluids;
+        this.pathToTargetsBelowSurface = builder.pathToTargetsBelowSurface;
     }
 
     /**
@@ -52,9 +46,8 @@ public final class NavigationProfile {
      * every optional flag is named and defaults to false, so a built profile
      * states exactly what it turns on.
      */
-    public static Builder builder(NavigationMode mode,
-                                  MobTraversalProfile mobProfile,
-                                  GroundCapabilities groundCapabilities) {
+    public static Builder builder(
+            NavigationMode mode, MobTraversalProfile mobProfile, GroundCapabilities groundCapabilities) {
         return new Builder(mode, mobProfile, groundCapabilities);
     }
 
@@ -98,25 +91,22 @@ public final class NavigationProfile {
         return toBuilder(mode, profile, groundCapabilities).build();
     }
 
-    public NavigationProfile withGroundCapabilities(
-            GroundCapabilities capabilities) {
-        return groundCapabilities == capabilities ? this : toBuilder(mode, mobProfile, capabilities).build();
+    public NavigationProfile withGroundCapabilities(GroundCapabilities capabilities) {
+        if (groundCapabilities == capabilities) return this;
+        return toBuilder(mode, mobProfile, capabilities).build();
     }
 
     public NavigationProfile withAvoidSun(boolean value) {
-        return toBuilder(mode, mobProfile, groundCapabilities)
-                .avoidSun(value).build();
+        return toBuilder(mode, mobProfile, groundCapabilities).avoidSun(value).build();
     }
 
     public NavigationProfile withPathToTargetsBelowSurface(boolean value) {
-        return toBuilder(mode, mobProfile, groundCapabilities)
-                .pathToTargetsBelowSurface(value).build();
+        return toBuilder(mode, mobProfile, groundCapabilities).pathToTargetsBelowSurface(value).build();
     }
 
     /** This profile's flags over the given required pieces. */
-    private Builder toBuilder(NavigationMode mode,
-                              MobTraversalProfile mobProfile,
-                              GroundCapabilities groundCapabilities) {
+    private Builder toBuilder(
+            NavigationMode mode, MobTraversalProfile mobProfile, GroundCapabilities groundCapabilities) {
         return new Builder(mode, mobProfile, groundCapabilities)
                 .allowBreaching(allowBreaching)
                 .prefersShallowWater(prefersShallowWater)
@@ -128,28 +118,21 @@ public final class NavigationProfile {
     @Override
     public boolean equals(Object object) {
         if (this == object) return true;
-        if (!(object instanceof NavigationProfile other)) return false;
-        return mode == other.mode
-                && mobProfile.equals(other.mobProfile)
-                && groundCapabilities.equals(other.groundCapabilities)
+        return object instanceof NavigationProfile other
+                && mode == other.mode
                 && allowBreaching == other.allowBreaching
                 && prefersShallowWater == other.prefersShallowWater
                 && avoidSun == other.avoidSun
                 && directPathIgnoresFluids == other.directPathIgnoresFluids
-                && pathToTargetsBelowSurface
-                        == other.pathToTargetsBelowSurface;
+                && pathToTargetsBelowSurface == other.pathToTargetsBelowSurface
+                && groundCapabilities.equals(other.groundCapabilities)
+                && mobProfile.equals(other.mobProfile);
     }
 
     @Override
     public int hashCode() {
-        int result = mode.hashCode();
-        result = 31 * result + mobProfile.hashCode();
-        result = 31 * result + groundCapabilities.hashCode();
-        result = 31 * result + Boolean.hashCode(allowBreaching);
-        result = 31 * result + Boolean.hashCode(prefersShallowWater);
-        result = 31 * result + Boolean.hashCode(avoidSun);
-        result = 31 * result + Boolean.hashCode(directPathIgnoresFluids);
-        return 31 * result + Boolean.hashCode(pathToTargetsBelowSurface);
+        return Objects.hash(mode, mobProfile, groundCapabilities, allowBreaching, prefersShallowWater,
+                avoidSun, directPathIgnoresFluids, pathToTargetsBelowSurface);
     }
 
     @Override
@@ -161,8 +144,7 @@ public final class NavigationProfile {
                 + ", prefersShallowWater=" + prefersShallowWater
                 + ", avoidSun=" + avoidSun
                 + ", directPathIgnoresFluids=" + directPathIgnoresFluids
-                + ", pathToTargetsBelowSurface=" + pathToTargetsBelowSurface
-                + "]";
+                + ", pathToTargetsBelowSurface=" + pathToTargetsBelowSurface + "]";
     }
 
     /** Every flag defaults to false. */
@@ -176,9 +158,8 @@ public final class NavigationProfile {
         private boolean directPathIgnoresFluids;
         private boolean pathToTargetsBelowSurface;
 
-        private Builder(NavigationMode mode,
-                        MobTraversalProfile mobProfile,
-                        GroundCapabilities groundCapabilities) {
+        private Builder(
+                NavigationMode mode, MobTraversalProfile mobProfile, GroundCapabilities groundCapabilities) {
             this.mode = mode;
             this.mobProfile = mobProfile;
             this.groundCapabilities = groundCapabilities;
@@ -210,10 +191,7 @@ public final class NavigationProfile {
         }
 
         public NavigationProfile build() {
-            return new NavigationProfile(mode, mobProfile,
-                    groundCapabilities, allowBreaching,
-                    prefersShallowWater, avoidSun,
-                    directPathIgnoresFluids, pathToTargetsBelowSurface);
+            return new NavigationProfile(this);
         }
     }
 }

@@ -14,14 +14,13 @@ final class JumpBallistics {
     private JumpBallistics() {
     }
 
-    static double launchVerticalVelocity(
-            double landingRise, double apexClearance,
-            double gravity, double verticalDrag) {
-        double wantedApex = wantedApex(landingRise, apexClearance);
+    static double launchVerticalVelocity(double landingRise, double apexClearance,
+                                         double gravity, double verticalDrag) {
+        // The arc's own peak, so the launch cannot outclimb the swept band.
+        double wantedApex = JumpArc.peak(landingRise, apexClearance);
         double low = 0;
         double high = 0.25;
-        while (predictedApex(high, gravity, verticalDrag) < wantedApex
-                && high < MAX_LAUNCH_VELOCITY) {
+        while (predictedApex(high, gravity, verticalDrag) < wantedApex && high < MAX_LAUNCH_VELOCITY) {
             high *= 2;
         }
         for (int iteration = 0; iteration < BISECTION_ITERATIONS; iteration++) {
@@ -35,27 +34,19 @@ final class JumpBallistics {
         return high;
     }
 
-    /** The arc's own peak, so the launch cannot outclimb the swept band. */
-    private static double wantedApex(
-            double landingRise, double apexClearance) {
-        return JumpArc.peak(landingRise, apexClearance);
-    }
-
     /**
      * False when the entity's own gravity and drag cannot lift it that far.
      * {@link #launchVerticalVelocity} saturates silently at
      * {@link #MAX_LAUNCH_VELOCITY}, and a launch that falls short lands in
      * the gap rather than on the platform.
      */
-    static boolean reachesApex(
-            double initialVelocity, double landingRise, double apexClearance,
-            double gravity, double verticalDrag) {
+    static boolean reachesApex(double initialVelocity, double landingRise, double apexClearance,
+                               double gravity, double verticalDrag) {
         return predictedApex(initialVelocity, gravity, verticalDrag)
-                >= wantedApex(landingRise, apexClearance);
+                >= JumpArc.peak(landingRise, apexClearance);
     }
 
-    static double predictedApex(
-            double initialVelocity, double gravity, double verticalDrag) {
+    static double predictedApex(double initialVelocity, double gravity, double verticalDrag) {
         double position = 0;
         double velocity = initialVelocity;
         double apex = 0;
@@ -73,9 +64,8 @@ final class JumpBallistics {
      * when it never does. Without gravity the entity keeps rising, so there
      * is no flight time to spread the horizontal travel over.
      */
-    static int predictedFlightTicks(
-            double initialVelocity, double landingRise,
-            double gravity, double verticalDrag) {
+    static int predictedFlightTicks(double initialVelocity, double landingRise,
+                                    double gravity, double verticalDrag) {
         double position = 0;
         double velocity = initialVelocity;
         boolean descending = false;

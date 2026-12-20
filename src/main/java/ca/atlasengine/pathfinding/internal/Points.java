@@ -20,9 +20,7 @@ public final class Points {
      * immediately.</p>
      */
     public static boolean finite(Point point) {
-        return Double.isFinite(point.x())
-                && Double.isFinite(point.y())
-                && Double.isFinite(point.z());
+        return Double.isFinite(point.x()) && Double.isFinite(point.y()) && Double.isFinite(point.z());
     }
 
     /** Whether {@code points} is non-empty and every element is finite. */

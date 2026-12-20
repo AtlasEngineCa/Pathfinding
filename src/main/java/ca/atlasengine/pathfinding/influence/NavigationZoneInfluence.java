@@ -2,7 +2,6 @@ package ca.atlasengine.pathfinding.influence;
 
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
-import net.minestom.server.coordinate.Vec;
 import net.minestom.server.instance.block.Block;
 
 import static ca.atlasengine.pathfinding.internal.Points.finite;
@@ -32,8 +31,9 @@ public record NavigationZoneInfluence(
                 || minimum.z() > maximum.z()) {
             throw new IllegalArgumentException("invalid navigation zone");
         }
-        minimum = new Vec(minimum.x(), minimum.y(), minimum.z());
-        maximum = new Vec(maximum.x(), maximum.y(), maximum.z());
+        minimum = BlockCells.canonical(minimum);
+        maximum = BlockCells.canonical(maximum);
+        cost = BlockCells.positiveZero(cost);
     }
 
     /**
@@ -42,8 +42,7 @@ public record NavigationZoneInfluence(
      * every cell named here is genuinely inside the zone.
      */
     public static NavigationZoneInfluence blocks(
-            Point firstBlock, Point lastBlock, boolean forbidden,
-            double cost, String name) {
+            Point firstBlock, Point lastBlock, boolean forbidden, double cost, String name) {
         if (firstBlock == null || lastBlock == null) {
             throw new IllegalArgumentException("invalid navigation zone");
         }
@@ -56,8 +55,8 @@ public record NavigationZoneInfluence(
     @Override
     public InfluenceResult evaluate(Block.Getter blocks, Point point, BoundingBox box) {
         if (!overlaps(point, box)) return InfluenceResult.NONE;
-        return forbidden ? InfluenceResult.forbidden("zone:" + name)
-                : InfluenceResult.penalty(cost, "zone:" + name);
+        String reason = "zone:" + name;
+        return forbidden ? InfluenceResult.forbidden(reason) : InfluenceResult.penalty(cost, reason);
     }
 
     /** Returns true as soon as any part of the entity's box enters the zone. */

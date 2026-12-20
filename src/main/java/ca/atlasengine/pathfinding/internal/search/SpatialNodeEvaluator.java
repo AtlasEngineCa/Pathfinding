@@ -22,9 +22,6 @@ import java.util.List;
  * evaluator requests the same coordinate.
  */
 public abstract class SpatialNodeEvaluator extends NodeEvaluator {
-    private static final float[] UNIT_STEP_COST = {
-            0.0F, 1.0F, (float) Math.sqrt(2.0), (float) Math.sqrt(3.0)
-    };
     final NavigationRequest request;
     final SearchControl control;
     final int width, height, depth;
@@ -48,8 +45,7 @@ public abstract class SpatialNodeEvaluator extends NodeEvaluator {
         width = Footprint.width(box);
         height = Footprint.height(box);
         depth = Footprint.depth(box);
-        this.mobProfile = request.profile().mobProfile()
-                .withMemoizedClassification();
+        this.mobProfile = request.profile().mobProfile().withMemoizedClassification();
         this.influences = NavigationInfluence.forSearch(request.influences());
         int estimated = Math.max(256, (int) Math.min(4096.0,
                 request.start().distance(request.target()) * 8.0));
@@ -129,9 +125,7 @@ public abstract class SpatialNodeEvaluator extends NodeEvaluator {
 
     final SearchNode node(int x, int y, int z) {
         SearchNode node = nodes.getOrCreate(x, y, z);
-        if (node.malus == Double.NEGATIVE_INFINITY) {
-            node.malus = 0;
-        }
+        if (node.malus == Double.NEGATIVE_INFINITY) node.malus = 0;
         return node;
     }
 
@@ -150,13 +144,11 @@ public abstract class SpatialNodeEvaluator extends NodeEvaluator {
         int dx = to.x - from.x;
         int dy = to.y - from.y;
         int dz = to.z - from.z;
-        int distSq = dx * dx + dy * dy + dz * dz;
-        return distSq <= 3 ? UNIT_STEP_COST[distSq] : (float) Math.sqrt(distSq);
+        return stepLength(dx * dx + dy * dy + dz * dz);
     }
 
     @Override
-    final boolean exceedsPathLength(
-            SearchNode start, SearchNode current, double maxPathLength) {
+    final boolean exceedsPathLength(SearchNode start, SearchNode current, double maxPathLength) {
         return distance(current, start) >= maxPathLength;
     }
 

@@ -1,5 +1,7 @@
 package ca.atlasengine.pathfinding.profile;
 
+import java.util.Objects;
+
 /**
  * Optional route-planning support for tagged climbable blocks.
  *
@@ -14,10 +16,8 @@ package ca.atlasengine.pathfinding.profile;
  * through the direction factories below.</p>
  */
 public final class ClimbableCapabilities {
-    public static final ClimbableCapabilities DISABLED =
-            new ClimbableCapabilities(false, false, false, 1);
-    public static final ClimbableCapabilities STANDARD =
-            new ClimbableCapabilities(true, true, true, 1);
+    public static final ClimbableCapabilities DISABLED = new ClimbableCapabilities(false, false, false, 1);
+    public static final ClimbableCapabilities STANDARD = bothDirections(1);
 
     private final boolean enabled;
     private final boolean allowAscending;
@@ -25,15 +25,12 @@ public final class ClimbableCapabilities {
     private final double verticalCostMultiplier;
 
     private ClimbableCapabilities(boolean enabled, boolean allowAscending,
-                                  boolean allowDescending,
-                                  double verticalCostMultiplier) {
-        if (!Double.isFinite(verticalCostMultiplier)
-                || verticalCostMultiplier <= 0) {
+                                  boolean allowDescending, double verticalCostMultiplier) {
+        if (!Double.isFinite(verticalCostMultiplier) || verticalCostMultiplier <= 0) {
             throw new IllegalArgumentException("verticalCostMultiplier");
         }
         if (!enabled && (allowAscending || allowDescending)) {
-            throw new IllegalArgumentException(
-                    "disabled climbables cannot enable a direction");
+            throw new IllegalArgumentException("disabled climbables cannot enable a direction");
         }
         this.enabled = enabled;
         this.allowAscending = allowAscending;
@@ -78,27 +75,22 @@ public final class ClimbableCapabilities {
     }
 
     public ClimbableCapabilities withVerticalCostMultiplier(double value) {
-        return new ClimbableCapabilities(
-                enabled, allowAscending, allowDescending, value);
+        return new ClimbableCapabilities(enabled, allowAscending, allowDescending, value);
     }
 
     @Override
     public boolean equals(Object object) {
         if (this == object) return true;
-        if (!(object instanceof ClimbableCapabilities other)) return false;
-        return enabled == other.enabled
+        return object instanceof ClimbableCapabilities other
+                && enabled == other.enabled
                 && allowAscending == other.allowAscending
                 && allowDescending == other.allowDescending
-                && Double.compare(verticalCostMultiplier,
-                        other.verticalCostMultiplier) == 0;
+                && Double.compare(verticalCostMultiplier, other.verticalCostMultiplier) == 0;
     }
 
     @Override
     public int hashCode() {
-        int result = Boolean.hashCode(enabled);
-        result = 31 * result + Boolean.hashCode(allowAscending);
-        result = 31 * result + Boolean.hashCode(allowDescending);
-        return 31 * result + Double.hashCode(verticalCostMultiplier);
+        return Objects.hash(enabled, allowAscending, allowDescending, verticalCostMultiplier);
     }
 
     @Override
@@ -140,8 +132,8 @@ public final class ClimbableCapabilities {
         }
 
         public ClimbableCapabilities build() {
-            return new ClimbableCapabilities(enabled, allowAscending,
-                    allowDescending, verticalCostMultiplier);
+            return new ClimbableCapabilities(
+                    enabled, allowAscending, allowDescending, verticalCostMultiplier);
         }
     }
 }

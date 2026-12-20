@@ -29,32 +29,24 @@ public final class PathPostProcessor {
                 adjustCauldronNodes(instance, path));
     }
 
-    private static List<PathNode> adjustCauldronNodes(
-            Instance instance, List<PathNode> path) {
+    private static List<PathNode> adjustCauldronNodes(Instance instance, List<PathNode> path) {
         if (instance == null || path.isEmpty()) return path;
         Block.Getter blocks = LoadedBlocks.view(instance);
         List<PathNode> adjusted = null;
         for (int i = 0, n = path.size(); i < n; i++) {
             PathNode node = adjusted != null ? adjusted.get(i) : path.get(i);
             Block block = blocks.getBlock(
-                    node.graphX(), node.graphY(), node.graphZ(),
-                    Block.Getter.Condition.TYPE);
+                    node.graphX(), node.graphY(), node.graphZ(), Block.Getter.Condition.TYPE);
             if (block.air() || !BlockTagIndex.contains("cauldrons", block)) continue;
 
             if (adjusted == null) adjusted = new ArrayList<>(path);
             int raisedY = node.graphY() + 1;
-            adjusted.set(i, new PathNode(
-                    node.x(), node.y() + 1, node.z(),
-                    PathNode.Movement.STEP_UP,
-                    node.graphX(), raisedY, node.graphZ()));
-            if (i + 1 < n) {
+            adjusted.set(i, new PathNode(node.x(), node.y() + 1, node.z(),
+                    PathNode.Movement.STEP_UP, node.graphX(), raisedY, node.graphZ()));
+            if (i + 1 < n && node.graphY() >= adjusted.get(i + 1).graphY()) {
                 PathNode next = adjusted.get(i + 1);
-                if (node.graphY() >= next.graphY()) {
-                    adjusted.set(i + 1, new PathNode(
-                            next.x(), node.y() + 1, next.z(),
-                            PathNode.Movement.WALK,
-                            next.graphX(), raisedY, next.graphZ()));
-                }
+                adjusted.set(i + 1, new PathNode(next.x(), node.y() + 1, next.z(),
+                        PathNode.Movement.WALK, next.graphX(), raisedY, next.graphZ()));
             }
         }
         return adjusted == null ? path : List.copyOf(adjusted);
@@ -64,14 +56,10 @@ public final class PathPostProcessor {
      * Sun-avoiding ground navigation keeps a route only up to the first
      * sky-exposed node, provided the entity began beneath cover.
      */
-    private static Result trimAtFirstSkyExposedNode(
-            Instance instance, NavigationProfile profile,
-            Point entityPosition, List<PathNode> path) {
-        if (!profile.avoidSun() || path.isEmpty()
-                || profile.mode() != NavigationMode.GROUND) {
-            return new Result(path, false);
-        }
-        if (instance == null || canSeeSky(instance, entityPosition)) {
+    private static Result trimAtFirstSkyExposedNode(Instance instance, NavigationProfile profile,
+                                                    Point entityPosition, List<PathNode> path) {
+        if (!profile.avoidSun() || path.isEmpty() || profile.mode() != NavigationMode.GROUND
+                || instance == null || canSeeSky(instance, entityPosition)) {
             return new Result(path, false);
         }
         for (int i = 0; i < path.size(); i++) {
@@ -85,8 +73,8 @@ public final class PathPostProcessor {
     private static boolean canSeeSky(Instance instance, Point point) {
         var chunk = instance.getChunkAt(point);
         if (chunk == null) return false;
-        int highestMotionBlocker = chunk.motionBlockingHeightmap().getHeight(
-                point.blockX() & 15, point.blockZ() & 15);
+        int highestMotionBlocker =
+                chunk.motionBlockingHeightmap().getHeight(point.blockX() & 15, point.blockZ() & 15);
         return highestMotionBlocker < point.blockY();
     }
 }

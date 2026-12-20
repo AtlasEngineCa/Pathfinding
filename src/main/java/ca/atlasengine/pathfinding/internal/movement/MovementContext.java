@@ -51,8 +51,7 @@ public interface MovementContext {
         float wantedYaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90;
         float yaw = rotateToward(entity.getPosition().yaw(), wantedYaw, 90);
         float wantedPitch = pitch
-                ? (float) -Math.toDegrees(
-                        Math.atan2(dy, Math.hypot(dx, dz)))
+                ? (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)))
                 : entity.getPosition().pitch();
         entity.setView(yaw, wantedPitch);
     }
@@ -67,19 +66,14 @@ public interface MovementContext {
      */
     default boolean hasSupportBelow() {
         Entity entity = entity();
-        var result = CollisionUtils.handlePhysics(
-                entity, new Vec(0, -0.05, 0));
-        return result.collisionY()
-                || result.newPosition().y()
-                > entity.getPosition().y() - 0.049;
+        var result = CollisionUtils.handlePhysics(entity, new Vec(0, -0.05, 0));
+        return result.collisionY() || result.newPosition().y() > entity.getPosition().y() - 0.049;
     }
 
-    private static float rotateToward(
-            float current, float wanted, float maximum) {
+    private static float rotateToward(float current, float wanted, float maximum) {
         float delta = (wanted - current) % 360;
         if (delta < -180) delta += 360;
         if (delta >= 180) delta -= 360;
-        delta = Math.max(-maximum, Math.min(maximum, delta));
-        return current + delta;
+        return current + Math.clamp(delta, -maximum, maximum);
     }
 }

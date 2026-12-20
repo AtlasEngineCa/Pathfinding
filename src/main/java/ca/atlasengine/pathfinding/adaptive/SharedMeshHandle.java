@@ -15,8 +15,7 @@ public final class SharedMeshHandle implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean();
 
     public SharedMeshHandle(
-            Object actorKey, Object targetKey,
-            SharedMeshSource source,
+            Object actorKey, Object targetKey, SharedMeshSource source,
             CompletableFuture<NavigationPlan> plan, Runnable cleanup) {
         this.actorKey = actorKey;
         this.targetKey = targetKey;

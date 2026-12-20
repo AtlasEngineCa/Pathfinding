@@ -16,10 +16,8 @@ import java.util.Arrays;
  * replacing the less specific value:</p>
  * <ol>
  *   <li>this baseline,</li>
- *   <li>the profile's per-type overrides
- *       ({@link MobTraversalProfile#malus}),</li>
- *   <li>per-request modifiers
- *       ({@code NavigationModifiers#terrainCosts}).</li>
+ *   <li>the profile's per-type overrides ({@link MobTraversalProfile#malus}),</li>
+ *   <li>per-request modifiers ({@code NavigationModifiers#terrainCosts}).</li>
  * </ol>
  *
  * <p>Only two magnitudes carry meaning beyond ordering. {@code 8} is the
@@ -50,6 +48,11 @@ public final class TerrainCosts {
      */
     public static double baseline(TerrainType type) {
         return BASELINE[type.ordinal()];
+    }
+
+    /** A fresh copy of the whole table, indexed by ordinal, for a profile to lay its overrides over. */
+    static double[] baselines() {
+        return BASELINE.clone();
     }
 
     private static double[] createBaseline() {
@@ -108,8 +111,7 @@ public final class TerrainCosts {
 
         for (double cost : costs) {
             if (Double.isNaN(cost)) {
-                throw new IllegalStateException(
-                        "baseline cost missing for a terrain category");
+                throw new IllegalStateException("baseline cost missing for a terrain category");
             }
         }
         return costs;

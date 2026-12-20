@@ -35,8 +35,7 @@ public record NavigationMetricsSnapshot(
      * exactly one terminal counter.
      */
     public record SearchCounts(
-            long submitted, long completed, long failed, long cancelled,
-            long rejected, long superseded) {
+            long submitted, long completed, long failed, long cancelled, long rejected, long superseded) {
 
         public long terminated() {
             return completed + failed + cancelled + rejected + superseded;
@@ -56,14 +55,12 @@ public record NavigationMetricsSnapshot(
      * planning or the mesh was disabled.
      */
     public record AdaptiveSourceCounts(
-            long individualSearch, long sharedTargetField,
-            long parityCertificationSearch, long untrackedFallback,
-            long unsharedSearch) {
+            long individualSearch, long sharedTargetField, long parityCertificationSearch,
+            long untrackedFallback, long unsharedSearch) {
 
         public long total() {
-            return individualSearch + sharedTargetField
-                    + parityCertificationSearch + untrackedFallback
-                    + unsharedSearch;
+            return individualSearch + sharedTargetField + parityCertificationSearch
+                    + untrackedFallback + unsharedSearch;
         }
 
         /** Fraction of adaptive requests answered from the regional mesh. */
@@ -126,8 +123,6 @@ public record NavigationMetricsSnapshot(
     }
 
     /** Instantaneous worker-pool state; zero when no service is bound. */
-    public record QueueState(
-            int activeSearches, int queuedSearches, int queueCapacity,
-            int parallelism) {
+    public record QueueState(int activeSearches, int queuedSearches, int queueCapacity, int parallelism) {
     }
 }

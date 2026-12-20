@@ -60,7 +60,7 @@ final class StartCellResolver {
             Block current = blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
             boolean standOnFluid = entityState.canStandOn(current);
             if (standOnFluid || evaluator.profile.canFloat() && entityState.inWater()) {
-                while (standOnFluid ? entityState.canStandOn(current) : GroundNodeEvaluator.isWater(current)) {
+                while (standOnFluid ? entityState.canStandOn(current) : BlockTraversalData.hasWaterFluid(current)) {
                     if (y == entityState.maxBuildHeight() || evaluator.interrupted()) return y;
                     current = blocks.getBlock(x, ++y, z, Block.Getter.Condition.TYPE);
                 }
@@ -82,27 +82,26 @@ final class StartCellResolver {
         while (cursorY > entityState.minBuildHeight() && !evaluator.interrupted()) {
             y = cursorY;
             cursorY--;
-            Block below = blocks.getBlock(
-                    x, cursorY, z, Block.Getter.Condition.TYPE);
-            if (!below.air() && !BlockTraversalData.isLandPathfindable(below)) {
-                break;
+            Block below = blocks.getBlock(x, cursorY, z, Block.Getter.Condition.TYPE);
+            if (below.air() || BlockTraversalData.isLandPathfindable(below)) continue;
+            // A shape sharing the feet's own cell holds the entity up only if
+            // it ends beneath them. Pressed against a wall post or a fence the
+            // entity stands beside the shape, not on top of it.
+            if (cursorY == startPosition.blockY()
+                    && cursorY + below.collisionShape().relativeEnd().y() > startPosition.y() + 1.0e-3) {
+                continue;
             }
+            break;
         }
         return y;
     }
 
     private int[][] footprintCorners() {
-        int minX = (int) Math.floor(
-                startPosition.x() + box.relativeStart().x());
-        int maxX = (int) Math.floor(
-                startPosition.x() + box.relativeEnd().x());
-        int minZ = (int) Math.floor(
-                startPosition.z() + box.relativeStart().z());
-        int maxZ = (int) Math.floor(
-                startPosition.z() + box.relativeEnd().z());
-        return new int[][]{
-                {minX, minZ}, {minX, maxZ}, {maxX, minZ}, {maxX, maxZ}
-        };
+        int minX = (int) Math.floor(startPosition.x() + box.minX());
+        int maxX = (int) Math.floor(startPosition.x() + box.maxX());
+        int minZ = (int) Math.floor(startPosition.z() + box.minZ());
+        int maxZ = (int) Math.floor(startPosition.z() + box.maxZ());
+        return new int[][]{{minX, minZ}, {minX, maxZ}, {maxX, minZ}, {maxX, maxZ}};
     }
 
     /**

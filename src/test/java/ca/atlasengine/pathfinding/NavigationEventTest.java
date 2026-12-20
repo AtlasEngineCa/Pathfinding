@@ -14,6 +14,7 @@ import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.event.EventNode;
+import net.minestom.server.event.instance.InstanceBlockUpdateEvent;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.block.Block;
 import net.minestom.testing.Env;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -233,6 +235,22 @@ class NavigationEventTest {
         } finally {
             mob.remove();
         }
+    }
+
+    @Test
+    void aClosedSystemStopsWatchingBlockChanges(Env env) {
+        Instance instance = TestWorlds.loadedFlat(env, 1);
+        NavigationSystem navigation = NavigationSystem.builder()
+                .parallelism(1).queueCapacity(8).build();
+        navigation.watchBlockChanges(instance);
+        instance.setBlock(6, 40, 0, Block.STONE);
+        assertTrue(instance.eventNode().hasListener(InstanceBlockUpdateEvent.class),
+                "an open system keeps watching");
+
+        navigation.close();
+        instance.setBlock(6, 41, 0, Block.STONE);
+        assertFalse(instance.eventNode().hasListener(InstanceBlockUpdateEvent.class),
+                "a closed system stayed subscribed to, and reachable from, the instance");
     }
 
     @Test

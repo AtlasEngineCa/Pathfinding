@@ -90,10 +90,8 @@ public record SharedMeshPolicy(
 
         public SharedMeshPolicy build() {
             return new SharedMeshPolicy(
-                    promotionRequests, retentionRequests, regionSize,
-                    verticalRegionSize, targetIdleTicks, regionIdleTicks,
-                    maximumRegions, maximumNodesPerRegion,
-                    maximumTargetsPerRegion);
+                    promotionRequests, retentionRequests, regionSize, verticalRegionSize, targetIdleTicks,
+                    regionIdleTicks, maximumRegions, maximumNodesPerRegion, maximumTargetsPerRegion);
         }
     }
 }

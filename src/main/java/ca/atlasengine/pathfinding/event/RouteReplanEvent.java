@@ -30,8 +30,7 @@ public final class RouteReplanEvent extends EntityNavigationEvent {
 
     private final Reason reason;
 
-    public RouteReplanEvent(EntityNavigationController controller,
-                            Reason reason) {
+    public RouteReplanEvent(EntityNavigationController controller, Reason reason) {
         super(controller);
         if (reason == null) throw new IllegalArgumentException("reason");
         this.reason = reason;

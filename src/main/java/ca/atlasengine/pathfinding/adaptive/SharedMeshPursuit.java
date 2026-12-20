@@ -7,6 +7,7 @@ import ca.atlasengine.pathfinding.NavigationState;
 import ca.atlasengine.pathfinding.NavigationSystem;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.Footprint;
+import ca.atlasengine.pathfinding.internal.LoadedBlocks;
 import ca.atlasengine.pathfinding.internal.SearchLatency;
 import ca.atlasengine.pathfinding.internal.adaptive.TargetCell;
 import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
@@ -78,10 +79,8 @@ public final class SharedMeshPursuit implements AutoCloseable {
             long worldRevision, long currentTick,
             List<NavigationInfluence> influences,
             NavigationModifiers modifiers) {
-        if (system == null || actor == null || target == null
-                || influences == null || modifiers == null
-                || influences.stream().anyMatch(Objects::isNull)
-                || currentTick < 0) {
+        if (system == null || actor == null || target == null || influences == null || modifiers == null
+                || influences.stream().anyMatch(Objects::isNull) || currentTick < 0) {
             throw new IllegalArgumentException("invalid adaptive entity navigation");
         }
         this.system = system;
@@ -115,28 +114,28 @@ public final class SharedMeshPursuit implements AutoCloseable {
         this.currentTick = currentTick;
         this.worldRevision = worldRevision;
         if (!entitiesRemainCompatible()) {
-            if (target.isRemoved() || isDead(target)) {
-                system.sharedMesh().forgetTarget(target.getUuid());
-            }
+            if (target.isRemoved() || isDead(target)) system.sharedMesh().forgetTarget(target.getUuid());
             close();
             return;
         }
         boolean resized = !actor.getBoundingBox().equals(requestedBox);
-        if (resized) following = false;
-        else if (!revisionChanged && !consumed && planning.plan().isDone()) applyCompletedPlan();
+        if (resized) {
+            following = false;
+        } else if (!revisionChanged && !consumed && planning.plan().isDone()) {
+            applyCompletedPlan();
+        }
         if (revisionChanged) {
-            system.sharedMesh().invalidateWorld(
-                    actor.getInstance(), worldRevision, currentTick);
+            system.sharedMesh().invalidateWorld(actor.getInstance(), worldRevision, currentTick);
         }
         if (revisionChanged || resized) {
             // The old prefix was checked against different collision geometry.
             controller.suppressNextSplice();
             submit();
         } else {
-            if (!TargetCell.of(Footprint.graphPosition(EntityTargets.supportedPosition(target), actor.getBoundingBox()))
-                    .equals(requestedTargetCell)) replanRequested = true;
-            if (replanRequested && currentTick >= earliestReplanTick
-                    && searchSettledOrAbandoned()) submit();
+            Point graphTarget = Footprint.graphPosition(
+                    EntityTargets.supportedPosition(target), actor.getBoundingBox());
+            if (!TargetCell.of(graphTarget).equals(requestedTargetCell)) replanRequested = true;
+            if (replanRequested && currentTick >= earliestReplanTick && searchSettledOrAbandoned()) submit();
         }
         if (closed) return;
         // The route already being followed outlives the search that replaces
@@ -178,8 +177,12 @@ public final class SharedMeshPursuit implements AutoCloseable {
         return controller.spliceCounts();
     }
 
+    /**
+     * What answered the current request. A pursuit that closed before it could
+     * plan, because its entities never shared an instance, consulted no mesh.
+     */
     public SharedMeshSource source() {
-        return planning.source();
+        return planning == null ? SharedMeshSource.UNSHARED_SEARCH : planning.source();
     }
 
     public boolean closed() {
@@ -201,8 +204,7 @@ public final class SharedMeshPursuit implements AutoCloseable {
         }
         if (planning != null) planning.close();
         Instance instance = actor.getInstance();
-        NavigationProfile profile = modifiers.applyTo(
-                BuiltinNavigationProfiles.forEntity(actor));
+        NavigationProfile profile = modifiers.applyTo(BuiltinNavigationProfiles.forEntity(actor));
         double range = NavigationRequestFactory.searchRange(actor, true);
         // Plan from where the actor will stand when this search lands, not
         // from where it stands now. The follower arms the matching splice and
@@ -210,16 +212,14 @@ public final class SharedMeshPursuit implements AutoCloseable {
         Point destination = EntityTargets.supportedPosition(target);
         Point start = controller.planningStart(destination);
         Point graphTarget = Footprint.graphPosition(destination, actor.getBoundingBox());
-        boolean inWater = BlockTraversalData.hasWaterFluid(
-                instance.getBlock(start));
+        // The start can be a route node in a chunk that has since unloaded.
+        boolean inWater = BlockTraversalData.hasWaterFluid(LoadedBlocks.view(instance).getBlock(start));
         EntityTraversalState state = new EntityTraversalState(
-                actor.isOnGround(), inWater,
-                profile.mobProfile().standableFluids(),
+                actor.isOnGround(), inWater, profile.mobProfile().standableFluids(),
                 instance.getCachedDimensionType().minY(),
                 instance.getCachedDimensionType().maxY() - 1, List.of());
-        NavigationRequest request = NavigationRequest.builder(
-                        instance, start, graphTarget,
-                        actor.getBoundingBox(), profile)
+        NavigationRequest request = NavigationRequest
+                .builder(instance, start, graphTarget, actor.getBoundingBox(), profile)
                 .maxPathLength(range).nodeSearchRange(range)
                 .influences(influences).entityState(state).build();
         requestedBox = request.boundingBox();
@@ -242,8 +242,7 @@ public final class SharedMeshPursuit implements AutoCloseable {
      */
     private boolean searchSettledOrAbandoned() {
         return consumed || SearchLatency.abandoned(
-                currentTick - submittedTick,
-                system.options().minimumSearchStallTicks(), system.metrics());
+                currentTick - submittedTick, system.options().minimumSearchStallTicks(), system.metrics());
     }
 
     private void applyCompletedPlan() {
@@ -251,11 +250,7 @@ public final class SharedMeshPursuit implements AutoCloseable {
         try {
             NavigationPlan plan = planning.plan().join();
             if (!plan.usable()) {
-                if (plan.status() == PathStatus.SHED) {
-                    replanRequested = true;
-                    earliestReplanTick =
-                            currentTick + system.options().shedBackoffTicks();
-                }
+                if (plan.status() == PathStatus.SHED) replanAfterBackoff();
                 return;
             }
             controller.follow(plan.withTarget(requestedDestination));
@@ -264,13 +259,22 @@ public final class SharedMeshPursuit implements AutoCloseable {
             // The actor moved too far while an asynchronous plan was pending.
             replanRequested = true;
         } catch (CancellationException | CompletionException exception) {
-            // A superseded or failed search publishes no route to follow.
+            // The search failed, or was cancelled from outside this pursuit:
+            // the mesh was switched off or the membership forgotten. Nothing
+            // else replans for a target that stands still, so ask again.
+            replanAfterBackoff();
         }
     }
 
+    private void replanAfterBackoff() {
+        replanRequested = true;
+        earliestReplanTick = currentTick + system.options().shedBackoffTicks();
+    }
+
     private boolean entitiesRemainCompatible() {
-        if (closed || actor.isRemoved() || target.isRemoved()
-                || isDead(actor) || isDead(target)) return false;
+        if (closed || actor.isRemoved() || target.isRemoved() || isDead(actor) || isDead(target)) {
+            return false;
+        }
         Instance actorInstance = actor.getInstance();
         return actorInstance != null && actorInstance == target.getInstance();
     }

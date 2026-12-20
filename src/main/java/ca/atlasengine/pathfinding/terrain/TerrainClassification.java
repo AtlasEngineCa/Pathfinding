@@ -56,8 +56,7 @@ public interface TerrainClassification {
      * itself. A lambda cannot override {@link #equalityKey()}, so a factory
      * building one wraps it here with a record of everything it captured.
      */
-    static TerrainClassification keyed(
-            TerrainClassification classification, Object key) {
+    static TerrainClassification keyed(TerrainClassification classification, Object key) {
         return new KeyedTerrainClassification(classification, key);
     }
 
@@ -79,10 +78,7 @@ public interface TerrainClassification {
      * share a computed route without anyone stamping a version string.</p>
      */
     static TerrainClassification ofBlocks(Map<Block, TerrainType> blocks) {
-        if (blocks == null || blocks.containsKey(null)
-                || blocks.containsValue(null)) {
-            throw new IllegalArgumentException("block classification");
-        }
+        if (blocks == null) throw new IllegalArgumentException("block classification");
         return new BlockTerrainClassification(blocks);
     }
 }

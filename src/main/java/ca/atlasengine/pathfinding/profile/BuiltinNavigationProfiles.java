@@ -62,25 +62,22 @@ public final class BuiltinNavigationProfiles {
     }
 
     private static NavigationProfile createProfile(EntityType type) {
-        MobTraversalProfile malus = BuiltinMobProfiles.forEntityType(type);
-        NavigationMode navigation =
-                MODES.getOrDefault(type, NavigationMode.GROUND);
+        NavigationMode mode = MODES.getOrDefault(type, NavigationMode.GROUND);
         GroundCapabilities capabilities;
         if (type == EntityType.CAMEL || type == EntityType.CAMEL_HUSK) {
             capabilities = GroundCapabilities.builder()
-                    .maxStepHeight(1.5).maxFallDistance(COMFORTABLE_FALL)
+                    .maxStepHeight(1.5)
+                    .maxFallDistance(COMFORTABLE_FALL)
                     .build();
         } else if (type == EntityType.WARDEN) {
             capabilities = PASSIVE_GROUND.withHorizontalEdgeCost(true);
         } else {
             capabilities = PASSIVE_GROUND;
         }
-        return NavigationProfile.builder(navigation, malus, capabilities)
+        return NavigationProfile.builder(mode, BuiltinMobProfiles.forEntityType(type), capabilities)
                 .allowBreaching(type == EntityType.DOLPHIN)
                 .prefersShallowWater(type == EntityType.FROG)
-                .directPathIgnoresFluids(
-                        navigation == NavigationMode.WATER
-                                || navigation == NavigationMode.AMPHIBIOUS)
+                .directPathIgnoresFluids(mode == NavigationMode.WATER || mode == NavigationMode.AMPHIBIOUS)
                 .build();
     }
 
@@ -91,10 +88,7 @@ public final class BuiltinNavigationProfiles {
     public static NavigationProfile forEntity(Entity entity) {
         if (entity == null) throw new IllegalArgumentException("entity");
         NavigationProfile base = forEntityType(entity.getEntityType());
-        if (entity.getEntityType() == EntityType.HAPPY_GHAST
-                && entity.getEntityMeta() instanceof AgeableMobMeta age && age.isBaby()) {
-            return base.withNavigationType(NavigationMode.FLYING);
-        }
+        if (isBabyHappyGhast(entity)) return base.withNavigationType(NavigationMode.FLYING);
         if (!(entity instanceof EntityCreature mob) || mob.getTarget() == null
                 || base.mode() == NavigationMode.FLYING || base.mode() == NavigationMode.WATER) {
             return base;
@@ -120,13 +114,13 @@ public final class BuiltinNavigationProfiles {
      */
     public static double requiredPathLength(Entity entity) {
         if (entity == null) throw new IllegalArgumentException("entity");
-        EntityType type = entity.getEntityType();
-        if (type == EntityType.HAPPY_GHAST
-                && entity.getEntityMeta() instanceof AgeableMobMeta age
-                && age.isBaby()) {
-            return 48;
-        }
-        return SEARCH_RANGES.getOrDefault(type, 16.0);
+        if (isBabyHappyGhast(entity)) return 48;
+        return SEARCH_RANGES.getOrDefault(entity.getEntityType(), 16.0);
+    }
+
+    private static boolean isBabyHappyGhast(Entity entity) {
+        return entity.getEntityType() == EntityType.HAPPY_GHAST
+                && entity.getEntityMeta() instanceof AgeableMobMeta age && age.isBaby();
     }
 
     /**
@@ -134,21 +128,14 @@ public final class BuiltinNavigationProfiles {
      * immutable asynchronous request.
      */
     public static NavigationProfile withLiveTerrainState(
-            NavigationProfile profile, EntityType entityType,
-            boolean onFire, boolean inWater) {
-        if (profile == null || entityType == null) {
-            throw new IllegalArgumentException("profile state");
-        }
-        if (entityType != EntityType.SNIFFER || (!onFire && !inWater)) {
-            return profile;
-        }
+            NavigationProfile profile, EntityType entityType, boolean onFire, boolean inWater) {
+        if (profile == null || entityType == null) throw new IllegalArgumentException("profile state");
+        if (entityType != EntityType.SNIFFER || (!onFire && !inWater)) return profile;
         MobTraversalProfile base = profile.mobProfile();
-        MobTraversalProfile snapshot =
-                MobTraversalProfile.builder(base.name() + "_request")
-                        .from(base)
-                        .malus(TerrainType.WATER, 0)
-                        .build();
-        return profile.withMobProfile(snapshot);
+        return profile.withMobProfile(MobTraversalProfile.builder(base.name() + "_request")
+                .from(base)
+                .malus(TerrainType.WATER, 0)
+                .build());
     }
 
     /**

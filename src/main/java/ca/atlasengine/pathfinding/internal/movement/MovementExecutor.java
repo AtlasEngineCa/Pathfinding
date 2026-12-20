@@ -24,12 +24,10 @@ public interface MovementExecutor {
     static void applyDisplacement(MovementContext context, Vec movement) {
         Entity entity = context.entity();
         if (context.executionMode() == MovementExecutionMode.PHYSICS_VELOCITY) {
-            entity.setVelocity(movement.mul(
-                    MovementContext.VELOCITY_PER_BLOCK_PER_TICK));
+            entity.setVelocity(movement.mul(MovementContext.VELOCITY_PER_BLOCK_PER_TICK));
             return;
         }
-        var physics = CollisionUtils.handlePhysics(entity, movement);
-        entity.refreshPosition(physics.newPosition());
+        entity.refreshPosition(CollisionUtils.handlePhysics(entity, movement).newPosition());
         // This controller supplies move-control displacement directly. Clear
         // residual gravity/drag velocity so it cannot pull a swimmer or flyer
         // away from the path between controller ticks.

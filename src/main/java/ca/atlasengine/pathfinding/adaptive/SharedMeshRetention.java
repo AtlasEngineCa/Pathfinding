@@ -18,7 +18,6 @@ package ca.atlasengine.pathfinding.adaptive;
  * @param publishedPlans mesh compositions a follower may replay
  */
 public record SharedMeshRetention(
-        int regions, int promotedRegions, int actors,
-        int targets, int retainedNodes, int observedPlans,
-        int certifiedPlans, int publishedPlans) {
+        int regions, int promotedRegions, int actors, int targets, int retainedNodes,
+        int observedPlans, int certifiedPlans, int publishedPlans) {
 }

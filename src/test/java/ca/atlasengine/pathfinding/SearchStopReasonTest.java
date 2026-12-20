@@ -179,14 +179,15 @@ class SearchStopReasonTest {
     }
 
     @Test
-    void aLengthBoundedFrontierStaysTerminalInsideTheRadius() {
+    void aLengthBoundedFrontierWidensInsideTheRadiusBeforeItIsTerminal() {
         PartialRouteReplanner replanner = radiusCase();
 
-        assertEquals(Continuation.STOP, replanner.continueLongPartialRoute(
+        assertEquals(Continuation.WIDEN, replanner.continueLongPartialRoute(
                         ORIGIN, target(8), longSegment(),
                         PathStop.LENGTH_BOUNDED),
-                "a bound already reaching past a target this close must not "
-                        + "buy another segment");
+                "a bound that withheld cells has not shown the target "
+                        + "unreachable, only that the search was short");
+        assertTerminalOnceWidest(replanner, ORIGIN, target(8), longSegment(), PathStop.LENGTH_BOUNDED);
     }
 
     /**
@@ -200,11 +201,22 @@ class SearchStopReasonTest {
         replanner.reset(40);
         replanner.beginSegment(6);
 
-        assertEquals(Continuation.STOP, replanner.continueLongPartialRoute(
+        assertEquals(Continuation.WIDEN, replanner.continueLongPartialRoute(
                         new Vec(2.5, 1, 0), target(6.5), route(0, 2),
                         PathStop.FRONTIER_TRUNCATED),
-                "walking two blocks to stop four short is not a budget the "
-                        + "radius should yield to");
+                "walking two blocks to stop four short earns no further "
+                        + "segment, only the wider search a cut-short one is owed");
+        assertTerminalOnceWidest(replanner, new Vec(2.5, 1, 0), target(6.5), route(0, 2),
+                PathStop.FRONTIER_TRUNCATED);
+    }
+
+    /** No stop reason buys anything once the search has been as wide as it is allowed to get. */
+    private static void assertTerminalOnceWidest(PartialRouteReplanner replanner, Point position, Point target,
+                                                 List<PathNode> nodes, PathStop stop) {
+        replanner.widen();
+        replanner.widen();
+        assertEquals(Continuation.STOP, replanner.continueLongPartialRoute(position, target, nodes, stop),
+                "the widest search allowed is the last one");
     }
 
     @Test
@@ -233,11 +245,12 @@ class SearchStopReasonTest {
                 PathStop.FRONTIER_TRUNCATED));
 
         replanner.beginSegment(8);
-        assertEquals(Continuation.STOP, replanner.continueLongPartialRoute(
+        assertEquals(Continuation.WIDEN, replanner.continueLongPartialRoute(
                         stopped, target(8), longSegment(),
                         PathStop.FRONTIER_TRUNCATED),
-                "a segment that closed no ground ends the chain whatever "
-                        + "the frontier did");
+                "a segment that closed no ground ends the chain, and a "
+                        + "cut-short frontier is owed a wider search instead");
+        assertTerminalOnceWidest(replanner, stopped, target(8), longSegment(), PathStop.FRONTIER_TRUNCATED);
     }
 
     @Test

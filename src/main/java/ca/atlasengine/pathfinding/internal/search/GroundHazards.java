@@ -45,14 +45,6 @@ final class GroundHazards {
     private final long[] cleanCell = new long[SLOTS];
     private byte[][] kinds;
 
-    GroundHazards() {
-        this(Integer.MIN_VALUE, Integer.MAX_VALUE, 0);
-    }
-
-    GroundHazards(int minY, int maxY) {
-        this(minY, maxY, minY == Integer.MIN_VALUE ? 0 : minY);
-    }
-
     GroundHazards(int minY, int maxY, int centerY) {
         this.minY = minY;
         this.maxY = maxY;
@@ -67,15 +59,12 @@ final class GroundHazards {
         this.windowHighY = (int) Math.min((long) maxY, base + 63L);
     }
 
-    TerrainType at(Block.Getter blocks, int x, int y, int z, TerrainClassification classification) {
-        return at(blocks, x, y, z, TerrainType.WALKABLE, classification);
-    }
-
     TerrainType at(Block.Getter blocks, int x, int y, int z,
                    TerrainType fallback, TerrainClassification classification) {
         if (y <= windowLowY || y >= windowHighY) {
             if (y > minY && y < maxY) {
                 recenter(y);
+                // Every bit is relative to the window origin, so a moved window keeps nothing.
                 Arrays.fill(known, 0L);
                 Arrays.fill(hazard, 0L);
                 Arrays.fill(cleanCell, 0L);
@@ -84,8 +73,8 @@ final class GroundHazards {
             }
         }
         int ly = y - yOrigin;
-        int centerSlot = ((x & COORD_MASK) << X_SHIFT) | (z & COORD_MASK);
-        long centerKey = ((long) x << 32) | (z & 0xFFFF_FFFFL);
+        int centerSlot = slot(x, z);
+        long centerKey = key(x, z);
         long centerBit = 1L << ly;
         if (colKeys[centerSlot] == centerKey && (cleanCell[centerSlot] & centerBit) != 0L) {
             return fallback;
@@ -95,18 +84,8 @@ final class GroundHazards {
         for (int i = 0; i < 8; i++) {
             int bx = x + COLUMN_DX[i];
             int bz = z + COLUMN_DZ[i];
-            int slot = ((bx & COORD_MASK) << X_SHIFT) | (bz & COORD_MASK);
-            long key = ((long) bx << 32) | (bz & 0xFFFF_FFFFL);
-            long k;
-            if (colKeys[slot] != key) {
-                colKeys[slot] = key;
-                known[slot] = 0L;
-                hazard[slot] = 0L;
-                cleanCell[slot] = 0L;
-                k = 0L;
-            } else {
-                k = known[slot];
-            }
+            int slot = slot(bx, bz);
+            long k = claim(slot, key(bx, bz));
             if ((k & colMask) == colMask) {
                 if ((hazard[slot] & colMask) != 0L) {
                     return exactScanWindow(blocks, x, y, z, ly, fallback, classification);
@@ -117,10 +96,8 @@ final class GroundHazards {
                 int bitIdx = ly - 1 + dy;
                 long bit = 1L << bitIdx;
                 if ((k & bit) == 0L) {
-                    TerrainType type = TerrainClassifier.raw(
-                            blocks.getBlock(bx, yLow + dy, bz, Block.Getter.Condition.TYPE),
-                            classification);
-                    byte kind = hazardKind(type);
+                    byte kind = hazardKind(TerrainClassifier.raw(
+                            blocks.getBlock(bx, yLow + dy, bz, Block.Getter.Condition.TYPE), classification));
                     k |= bit;
                     known[slot] = k;
                     if (kind != 0) {
@@ -132,15 +109,27 @@ final class GroundHazards {
                 }
             }
         }
-        if (colKeys[centerSlot] != centerKey) {
-            colKeys[centerSlot] = centerKey;
-            known[centerSlot] = 0L;
-            hazard[centerSlot] = 0L;
-            cleanCell[centerSlot] = centerBit;
-        } else {
-            cleanCell[centerSlot] |= centerBit;
-        }
+        claim(centerSlot, centerKey);
+        cleanCell[centerSlot] |= centerBit;
         return fallback;
+    }
+
+    private static int slot(int x, int z) {
+        return ((x & COORD_MASK) << X_SHIFT) | (z & COORD_MASK);
+    }
+
+    private static long key(int x, int z) {
+        return ((long) x << 32) | (z & 0xFFFF_FFFFL);
+    }
+
+    /** The known bits of the column held in this slot, evicting whichever other column was there. */
+    private long claim(int slot, long key) {
+        if (colKeys[slot] == key) return known[slot];
+        colKeys[slot] = key;
+        known[slot] = 0L;
+        hazard[slot] = 0L;
+        cleanCell[slot] = 0L;
+        return 0L;
     }
 
     private TerrainType exactScanWindow(
@@ -148,8 +137,6 @@ final class GroundHazards {
             TerrainType fallback, TerrainClassification classification) {
         for (int dx = -1; dx <= 1; dx++) {
             int bx = x + dx;
-            int slotX = (bx & COORD_MASK) << X_SHIFT;
-            long keyX = (long) bx << 32;
             for (int dy = -1; dy <= 1; dy++) {
                 int by = y + dy;
                 int bitIdx = ly + dy;
@@ -157,23 +144,11 @@ final class GroundHazards {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dz == 0) continue;
                     int bz = z + dz;
-                    int slot = slotX | (bz & COORD_MASK);
-                    long key = keyX | (bz & 0xFFFF_FFFFL);
-                    long k;
-                    if (colKeys[slot] != key) {
-                        colKeys[slot] = key;
-                        known[slot] = 0L;
-                        hazard[slot] = 0L;
-                        cleanCell[slot] = 0L;
-                        k = 0L;
-                    } else {
-                        k = known[slot];
-                    }
+                    int slot = slot(bx, bz);
+                    long k = claim(slot, key(bx, bz));
                     if ((k & bit) == 0L) {
-                        TerrainType type = TerrainClassifier.raw(
-                                blocks.getBlock(bx, by, bz, Block.Getter.Condition.TYPE),
-                                classification);
-                        byte kind = hazardKind(type);
+                        byte kind = hazardKind(TerrainClassifier.raw(
+                                blocks.getBlock(bx, by, bz, Block.Getter.Condition.TYPE), classification));
                         known[slot] = k | bit;
                         if (kind != 0) {
                             recordHazard(slot, bitIdx, bit, kind);
@@ -198,10 +173,8 @@ final class GroundHazards {
                 int by = (int) byLong;
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dz == 0) continue;
-                    TerrainType type = TerrainClassifier.raw(
-                            blocks.getBlock(x + dx, by, z + dz, Block.Getter.Condition.TYPE),
-                            classification);
-                    byte kind = hazardKind(type);
+                    byte kind = hazardKind(TerrainClassifier.raw(
+                            blocks.getBlock(x + dx, by, z + dz, Block.Getter.Condition.TYPE), classification));
                     if (kind != 0) return HAZARD_RESULTS[kind];
                 }
             }

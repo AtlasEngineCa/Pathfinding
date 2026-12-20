@@ -53,12 +53,9 @@ public final class ProgressMonitor {
             return false;
         }
         if (tick - lastProgressTick <= STALL_WINDOW_TICKS) return false;
-        double effectiveSpeed = movementPerTick >= 1
-                ? movementPerTick : movementPerTick * movementPerTick;
-        double requiredDistance = effectiveSpeed * STALL_WINDOW_TICKS
-                * STALL_PROGRESS_FRACTION;
-        boolean stalled =
-                position.distance(lastProgressPosition) < requiredDistance;
+        double effectiveSpeed = movementPerTick >= 1 ? movementPerTick : movementPerTick * movementPerTick;
+        double requiredDistance = effectiveSpeed * STALL_WINDOW_TICKS * STALL_PROGRESS_FRACTION;
+        boolean stalled = position.distance(lastProgressPosition) < requiredDistance;
         lastProgressPosition = position;
         lastProgressTick = tick;
         return stalled;

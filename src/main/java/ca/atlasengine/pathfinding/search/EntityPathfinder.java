@@ -24,8 +24,7 @@ public final class EntityPathfinder {
      * Searches once for any destination using one shared work budget.
      */
     public PathResult findPathToAny(
-            NavigationRequest request, List<? extends Point> destinations,
-            SearchControl control) {
+            NavigationRequest request, List<? extends Point> destinations, SearchControl control) {
         return switch (request.profile().mode()) {
             case WATER, FLYING -> spatial.findPathToAny(request, destinations, control);
             case GROUND, WALL_CLIMBER, AMPHIBIOUS -> findGround(request, destinations, control);
@@ -35,10 +34,9 @@ public final class EntityPathfinder {
     private PathResult findGround(NavigationRequest request, List<? extends Point> destinations,
                                   SearchControl control) {
         if (!allFinite(destinations)) return PathResult.INVALID_REQUEST;
-        Block.Getter loaded = LoadedBlocks.view(request.blocks());
+        Block.Getter loaded = LoadedBlocks.searchView(request.blocks());
         NavigationRequest bounded = request.withBlocks(LoadedBlocks.withinBuildHeight(loaded, request.entityState()));
         PathResult result = GroundNodePathfinder.find(bounded, destinations, bounded.maxVisitedNodes(), control);
         return LoadedBlocks.qualify(loaded, result);
     }
-
 }

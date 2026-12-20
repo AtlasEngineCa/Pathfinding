@@ -15,24 +15,19 @@ import net.minestom.server.instance.block.Block;
  * lambda expression. Only repeated instances of one implementation, which is
  * what a factory produces, can merge.</p>
  */
-record KeyedInfluence(NavigationInfluence delegate, Object key)
-        implements NavigationInfluence {
+record KeyedInfluence(NavigationInfluence delegate, Object key) implements NavigationInfluence {
     KeyedInfluence {
-        if (delegate == null || key == null) {
-            throw new IllegalArgumentException("keyed influence");
-        }
+        if (delegate == null || key == null) throw new IllegalArgumentException("keyed influence");
     }
 
     @Override
-    public InfluenceResult evaluate(
-            Block.Getter blocks, Point point, BoundingBox boundingBox) {
+    public InfluenceResult evaluate(Block.Getter blocks, Point point, BoundingBox boundingBox) {
         return delegate.evaluate(blocks, point, boundingBox);
     }
 
     @Override
     public InfluenceResult evaluate(
-            Block.Getter blocks, Point point, BoundingBox boundingBox,
-            SearchControl control) {
+            Block.Getter blocks, Point point, BoundingBox boundingBox, SearchControl control) {
         return delegate.evaluate(blocks, point, boundingBox, control);
     }
 

@@ -42,7 +42,7 @@ Path computation is independent of entities, instances, schedulers, and ticks.
 It uses real block collision shapes, immutable results, and hard search limits,
 and is safe to call concurrently: a pathfinder holds no mutable search state.
 
-Supported navigation modes for Minecraft 26.2 gameplay:
+Supported navigation modes for Minecraft 26.4 gameplay:
 - Ground
 - Water
 - Flying

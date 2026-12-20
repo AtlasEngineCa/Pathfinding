@@ -150,6 +150,42 @@ class ControllerPathSchedulerTest {
         }
     }
 
+    @Test
+    void concurrentSupersessionAndCancellationReleaseEverySlot() throws Exception {
+        NavigationRequest request = request(new TestWorld().floor(-2, 10, -2, 2, 0, Block.STONE));
+        try (var service = new AsyncEntityPathfindingService(2, 2);
+             var scheduler = new ControllerPathScheduler(service,
+                     new ControllerSchedulingOptions(4, 2, 60, 20))) {
+            List<CompletableFuture<PathResult>> futures =
+                    java.util.Collections.synchronizedList(new ArrayList<>());
+            List<Thread> actors = new ArrayList<>();
+            for (int actor = 0; actor < 4; actor++) {
+                actors.add(Thread.ofPlatform().start(() -> {
+                    var random = java.util.concurrent.ThreadLocalRandom.current();
+                    for (int submission = 0; submission < 2_000; submission++) {
+                        CompletableFuture<PathResult> future = scheduler.submitLatest(
+                                random.nextInt(8), request, random.nextInt(3));
+                        futures.add(future);
+                        if (random.nextInt(4) == 0) future.cancel(true);
+                    }
+                }));
+            }
+            for (Thread actor : actors) actor.join();
+
+            assertEquals(8_000, futures.size());
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+                for (CompletableFuture<PathResult> future : futures) {
+                    future.handle((result, failure) -> null).join();
+                }
+                while (scheduler.runningCount() != 0 || service.activeCount() != 0) {
+                    Thread.sleep(1);
+                }
+            });
+            assertEquals(0, scheduler.deferredCount());
+            assertEquals(0, service.queuedCount());
+        }
+    }
+
     private static NavigationRequest request(Block.Getter blocks) {
         return NavigationRequest.builder(blocks,
                         new Pos(0.5, 1, 0.5), new Pos(8.5, 1, 0.5),

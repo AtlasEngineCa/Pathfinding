@@ -104,15 +104,21 @@ class TerrainPolicyTest {
     }
 
     @Test
-    void railAndFenceBelowOpenNodeBecomeWalkableRatherThanTheirRawType() {
+    void airIsWalkableOnlyOverSomethingThatHoldsABodyUp() {
         TestWorld rail = new TestWorld().set(0, 0, 0, Block.RAIL);
         TestWorld fence = new TestWorld().set(0, 0, 0, Block.OAK_FENCE);
+        TestWorld bamboo = new TestWorld().set(0, 0, 0, Block.BAMBOO);
 
-        assertEquals(TerrainType.WALKABLE,
+        // A rail has a terrain type of its own and no shape to stand on.
+        assertEquals(TerrainType.OPEN,
                 TerrainClassifier.classify(rail, new Pos(0.5, 1, 0.5), MOB,
                         MobTraversalProfile.DEFAULT));
         assertEquals(TerrainType.WALKABLE,
                 TerrainClassifier.classify(fence, new Pos(0.5, 1, 0.5), MOB,
+                        MobTraversalProfile.DEFAULT));
+        // A stalk in the corner of its cell is solid and still not under a body centred there.
+        assertEquals(TerrainType.OPEN,
+                TerrainClassifier.classify(bamboo, new Pos(0.5, 1, 0.5), MOB,
                         MobTraversalProfile.DEFAULT));
     }
 

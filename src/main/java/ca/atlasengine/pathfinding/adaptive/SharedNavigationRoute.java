@@ -16,8 +16,7 @@ public final class SharedNavigationRoute<K> {
     private final double cost;
     private volatile NavigationPlan combined;
 
-    SharedNavigationRoute(
-            K source, K target, List<NavigationPlan> segments, double cost) {
+    SharedNavigationRoute(K source, K target, List<NavigationPlan> segments, double cost) {
         this.source = source;
         this.target = target;
         this.segments = List.copyOf(segments);
@@ -66,18 +65,16 @@ public final class SharedNavigationRoute<K> {
         boolean priced = true;
         int visited = 0;
         int examined = 0;
-        for (int segmentIndex = 0;
-             segmentIndex < segments.size(); segmentIndex++) {
-            NavigationPlan segment = segments.get(segmentIndex);
-            boolean terminal = segmentIndex == segments.size() - 1;
+        for (int index = 0; index < segments.size(); index++) {
+            NavigationPlan segment = segments.get(index);
+            boolean terminal = index == segments.size() - 1;
             if (!segment.boundingBox().equals(first.boundingBox())
                     || !segment.profile().equals(first.profile())
                     || !segment.usable()
                     || (!terminal && segment.status() != PathStatus.FOUND)) {
                 throw new IllegalStateException("incompatible route segments");
             }
-            if (!nodes.isEmpty()
-                    && !nodes.getLast().equals(segment.nodes().getFirst())) {
+            if (!nodes.isEmpty() && !nodes.getLast().equals(segment.nodes().getFirst())) {
                 throw new IllegalStateException("disconnected route segments");
             }
             int start = nodes.isEmpty() ? 0 : 1;
@@ -85,16 +82,12 @@ public final class SharedNavigationRoute<K> {
             // One unpriced segment makes the whole composition unpriced, so a
             // caller never reads a route that prices only part of itself.
             priced &= !segment.nodeCosts().isEmpty();
-            if (priced) {
-                costs.addAll(segment.nodeCosts().subList(
-                        start, segment.nodeCosts().size()));
-            }
+            if (priced) costs.addAll(segment.nodeCosts().subList(start, segment.nodeCosts().size()));
             visited += segment.visitedNodes();
             examined += segment.examinedNeighbors();
         }
         return new NavigationPlan(
-                first.start(), last.target(), first.boundingBox(),
-                first.profile(), last.status(), nodes, visited, examined,
-                priced ? costs : List.of(), last.stop());
+                first.start(), last.target(), first.boundingBox(), first.profile(), last.status(),
+                nodes, visited, examined, priced ? costs : List.of(), last.stop());
     }
 }

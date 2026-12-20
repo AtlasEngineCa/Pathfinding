@@ -12,8 +12,7 @@ public final class RouteLength {
 
     /** Length walked from the first waypoint to the last. */
     public static double of(List<PathNode> nodes) {
-        return nodes.isEmpty() ? 0
-                : from(nodes.getFirst().asVec(), nodes, 1);
+        return nodes.isEmpty() ? 0 : from(nodes.getFirst().asVec(), nodes, 1);
     }
 
     /**

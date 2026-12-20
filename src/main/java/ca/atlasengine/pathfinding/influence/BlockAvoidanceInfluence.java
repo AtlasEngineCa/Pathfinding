@@ -22,44 +22,36 @@ public final class BlockAvoidanceInfluence implements NavigationInfluence {
     private static final int CANCELLATION_CHECK_INTERVAL = 64;
     private static final InfluenceResult INTERRUPTED =
             InfluenceResult.forbidden("avoidance_scan_interrupted");
+
     private final BitSet avoided = new BitSet();
     private final boolean avoidsAir;
+    /** Indexed by block id; null wherever the block is not avoided. */
     private final InfluenceResult[] hitResults;
+    /** The only result a hit can have, or null when several blocks are avoided. */
     private final InfluenceResult singleHitResult;
     private final int radius;
     private final boolean forbidden;
     private final double penalty;
 
-    public BlockAvoidanceInfluence(Set<Block> avoided, int radius,
-                                   boolean forbidden, double penalty) {
+    public BlockAvoidanceInfluence(Set<Block> avoided, int radius, boolean forbidden, double penalty) {
         if (avoided == null || avoided.isEmpty()
                 || avoided.stream().anyMatch(Objects::isNull)
                 || radius < 0 || radius > MAX_RADIUS
                 || !Double.isFinite(penalty) || penalty < 0) {
             throw new IllegalArgumentException("invalid block avoidance");
         }
-        int maxId = 0;
         for (Block block : avoided) {
-            int id = block.id();
-            this.avoided.set(id);
-            if (id > maxId) maxId = id;
+            this.avoided.set(block.id());
         }
         this.avoidsAir = this.avoided.get(Block.AIR.id());
-        this.hitResults = new InfluenceResult[maxId + 1];
-        InfluenceResult sole = null;
-        int distinct = 0;
+        this.hitResults = new InfluenceResult[this.avoided.length()];
         for (Block block : avoided) {
-            int id = block.id();
-            if (this.hitResults[id] != null) continue;
             String reason = "avoided_block:" + block.key().asString();
-            InfluenceResult res = forbidden
+            hitResults[block.id()] = forbidden
                     ? InfluenceResult.forbidden(reason)
                     : InfluenceResult.penalty(penalty, reason);
-            this.hitResults[id] = res;
-            sole = res;
-            distinct++;
         }
-        this.singleHitResult = distinct == 1 ? sole : null;
+        this.singleHitResult = this.avoided.cardinality() == 1 ? hitResults[hitResults.length - 1] : null;
         this.radius = radius;
         this.forbidden = forbidden;
         this.penalty = penalty;
@@ -72,21 +64,20 @@ public final class BlockAvoidanceInfluence implements NavigationInfluence {
 
     @Override
     public InfluenceResult evaluate(
-            Block.Getter blocks, Point point, BoundingBox boundingBox,
-            SearchControl control) {
-        int cx = point.blockX(), cy = point.blockY(), cz = point.blockZ();
-        int r = this.radius;
+            Block.Getter blocks, Point point, BoundingBox boundingBox, SearchControl control) {
+        int cx = point.blockX();
+        int cy = point.blockY();
+        int cz = point.blockZ();
         boolean interruptible = control.interruptible();
-        if (r == 0) {
+        if (radius == 0) {
+            // forSearch() adds no cache at radius zero, so a search evaluates this single read directly.
             if (interruptible && control.interrupted()) return INTERRUPTED;
-            Block found = blocks.getBlock(cx, cy, cz, Block.Getter.Condition.TYPE);
-            InfluenceResult hit = match(found);
+            InfluenceResult hit = match(blocks.getBlock(cx, cy, cz, Block.Getter.Condition.TYPE));
             return hit != null ? hit : InfluenceResult.NONE;
         }
+        int r = radius;
         int reads = 0;
-        if (cx >= Integer.MIN_VALUE + r && cx <= Integer.MAX_VALUE - r
-                && cy >= Integer.MIN_VALUE + r && cy <= Integer.MAX_VALUE - r
-                && cz >= Integer.MIN_VALUE + r && cz <= Integer.MAX_VALUE - r) {
+        if (cubeFits(cx) && cubeFits(cy) && cubeFits(cz)) {
             int maxX = cx + r, maxY = cy + r, maxZ = cz + r;
             for (int x = cx - r; x <= maxX; x++) {
                 for (int y = cy - r; y <= maxY; y++) {
@@ -104,21 +95,19 @@ public final class BlockAvoidanceInfluence implements NavigationInfluence {
             }
             return InfluenceResult.NONE;
         }
-        long centerX = cx, centerY = cy, centerZ = cz;
-        long maxX = Math.min(Integer.MAX_VALUE, centerX + r);
-        long maxY = Math.min(Integer.MAX_VALUE, centerY + r);
-        long maxZ = Math.min(Integer.MAX_VALUE, centerZ + r);
-        for (long x = Math.max(Integer.MIN_VALUE, centerX - r); x <= maxX; x++) {
-            for (long y = Math.max(Integer.MIN_VALUE, centerY - r); y <= maxY; y++) {
-                for (long z = Math.max(Integer.MIN_VALUE, centerZ - r); z <= maxZ; z++) {
+        // At the edge of the int range the cube is cut short, and long counters cannot overflow.
+        long maxX = Math.min(Integer.MAX_VALUE, (long) cx + r);
+        long maxY = Math.min(Integer.MAX_VALUE, (long) cy + r);
+        long maxZ = Math.min(Integer.MAX_VALUE, (long) cz + r);
+        for (long x = Math.max(Integer.MIN_VALUE, (long) cx - r); x <= maxX; x++) {
+            for (long y = Math.max(Integer.MIN_VALUE, (long) cy - r); y <= maxY; y++) {
+                for (long z = Math.max(Integer.MIN_VALUE, (long) cz - r); z <= maxZ; z++) {
                     if (interruptible && (reads++ & (CANCELLATION_CHECK_INTERVAL - 1)) == 0
                             && control.interrupted()) {
                         return INTERRUPTED;
                     }
-                    Block found = blocks.getBlock(
-                            (int) x, (int) y, (int) z, Block.Getter.Condition.TYPE);
-                    if (!avoidsAir && found.air()) continue;
-                    InfluenceResult hit = match(found);
+                    InfluenceResult hit =
+                            match(blocks.getBlock((int) x, (int) y, (int) z, Block.Getter.Condition.TYPE));
                     if (hit != null) return hit;
                 }
             }
@@ -126,13 +115,14 @@ public final class BlockAvoidanceInfluence implements NavigationInfluence {
         return InfluenceResult.NONE;
     }
 
+    /** Whether the whole scanned cube around {@code center} has int coordinates on this axis. */
+    private boolean cubeFits(int center) {
+        return center >= Integer.MIN_VALUE + radius && center <= Integer.MAX_VALUE - radius;
+    }
+
     private InfluenceResult match(Block found) {
         int id = found.id();
-        if (id < hitResults.length) {
-            InfluenceResult cached = hitResults[id];
-            if (cached != null) return cached;
-        }
-        return null;
+        return id < hitResults.length ? hitResults[id] : null;
     }
 
     @Override
@@ -155,24 +145,39 @@ public final class BlockAvoidanceInfluence implements NavigationInfluence {
     }
 
     /**
-     * Search-local vertical-bitset column cache that eliminates repeated
-     * {@code (2r+1)^3} block reads across adjacent nodes within one search.
+     * Search-local cache of block reads, so adjacent nodes of one search do
+     * not each repeat the {@code (2r+1)^3} scan.
+     *
+     * <p>Reads are remembered per vertical column in a small direct-mapped
+     * table. Each column keeps one bit per cell for a 64-cell window starting
+     * at {@link #yOrigin}; a search that leaves the window starts over.</p>
      */
     private final class SearchScopedScan implements NavigationInfluence {
+        private static final int WINDOW_HEIGHT = Long.SIZE;
+
+        /**
+         * The table holds {@code dimension * dimension} columns, addressed by
+         * the low bits of x and z. The dimension is a power of two wider than
+         * the scan, so the columns of one scan never evict each other.
+         */
         private final int coordMask;
         private final int xShift;
+        /** Packed (x, z) of the column each slot currently holds. */
         private final long[] colKeys;
+        /** Cells of the column already read. */
         private final long[] known;
+        /** Known cells holding an avoided block. */
         private final long[] matched;
+        /** Cells whose whole surrounding cube is known to hold no avoided block. */
         private final long[] cleanCell;
         private int yOrigin;
         private boolean initialized;
 
         SearchScopedScan() {
-            int dim = radius <= 3 ? 8 : (radius <= 7 ? 16 : 32);
-            int slots = dim * dim;
-            this.coordMask = dim - 1;
-            this.xShift = dim == 8 ? 3 : (dim == 16 ? 4 : 5);
+            int dimension = radius <= 3 ? 8 : (radius <= 7 ? 16 : 32);
+            int slots = dimension * dimension;
+            this.coordMask = dimension - 1;
+            this.xShift = Integer.numberOfTrailingZeros(dimension);
             this.colKeys = new long[slots];
             this.known = new long[slots];
             this.matched = new long[slots];
@@ -186,139 +191,92 @@ public final class BlockAvoidanceInfluence implements NavigationInfluence {
 
         @Override
         public InfluenceResult evaluate(
-                Block.Getter blocks, Point point, BoundingBox boundingBox,
-                SearchControl control) {
+                Block.Getter blocks, Point point, BoundingBox boundingBox, SearchControl control) {
             boolean interruptible = control.interruptible();
             if (interruptible && control.interrupted()) return INTERRUPTED;
-            int cx = point.blockX(), cy = point.blockY(), cz = point.blockZ();
+            int cx = point.blockX();
+            int cy = point.blockY();
+            int cz = point.blockZ();
             int r = radius;
-            if (cx < Integer.MIN_VALUE + r || cx > Integer.MAX_VALUE - r
-                    || cy < Integer.MIN_VALUE + r || cy > Integer.MAX_VALUE - r
-                    || cz < Integer.MIN_VALUE + r || cz > Integer.MAX_VALUE - r) {
+            if (!cubeFits(cx) || !cubeFits(cy) || !cubeFits(cz)) {
                 return BlockAvoidanceInfluence.this.evaluate(blocks, point, boundingBox, control);
             }
-            if (!initialized) {
+            if (!initialized || cy - r < yOrigin || cy + r > yOrigin + WINDOW_HEIGHT - 1) {
                 recenter(cy);
-                initialized = true;
-            } else if (cy - r < yOrigin || cy + r > yOrigin + 63) {
-                recenter(cy);
-                Arrays.fill(known, 0L);
-                Arrays.fill(matched, 0L);
-                Arrays.fill(cleanCell, 0L);
             }
-            int ly = cy - yOrigin;
-            int centerSlot = ((cx & coordMask) << xShift) | (cz & coordMask);
-            long centerKey = ((long) cx << 32) | (cz & 0xFFFF_FFFFL);
-            long centerBit = 1L << ly;
-            if (colKeys[centerSlot] == centerKey && (cleanCell[centerSlot] & centerBit) != 0L) {
-                return InfluenceResult.NONE;
-            }
-            long colMask = ((1L << (2 * r + 1)) - 1L) << (ly - r);
-            int yLow = cy - r;
-            int span = 2 * r + 1;
+            int centerSlot = slotFor(cx, cz);
+            long centerBit = 1L << (cy - yOrigin);
+            if ((cleanCell[centerSlot] & centerBit) != 0L) return InfluenceResult.NONE;
+
+            // The cells one column contributes to the cube.
+            long slice = ((1L << (2 * r + 1)) - 1L) << (cy - r - yOrigin);
             int reads = 0;
             for (int bx = cx - r, maxX = cx + r; bx <= maxX; bx++) {
-                int slotX = (bx & coordMask) << xShift;
-                long keyX = (long) bx << 32;
                 for (int bz = cz - r, maxZ = cz + r; bz <= maxZ; bz++) {
-                    int slot = slotX | (bz & coordMask);
-                    long key = keyX | (bz & 0xFFFF_FFFFL);
-                    long k;
-                    if (colKeys[slot] != key) {
-                        colKeys[slot] = key;
-                        known[slot] = 0L;
-                        matched[slot] = 0L;
-                        cleanCell[slot] = 0L;
-                        k = 0L;
-                    } else {
-                        k = known[slot];
-                    }
-                    if ((k & colMask) == colMask) {
-                        if ((matched[slot] & colMask) != 0L) {
-                            return singleHitResult != null
-                                    ? singleHitResult
-                                    : exactScan(blocks, cx, cy, cz, control);
+                    int slot = slotFor(bx, bz);
+                    if ((matched[slot] & slice) != 0L) return hit(blocks, cx, cy, cz, control);
+                    for (long unread = slice & ~known[slot]; unread != 0L; unread &= unread - 1) {
+                        if (interruptible && (reads++ & (CANCELLATION_CHECK_INTERVAL - 1)) == 0
+                                && control.interrupted()) {
+                            return INTERRUPTED;
                         }
-                        continue;
-                    }
-                    for (int dy = 0; dy < span; dy++) {
-                        int bitIdx = ly - r + dy;
-                        long bit = 1L << bitIdx;
-                        if ((k & bit) == 0L) {
-                            if (interruptible && (reads++ & (CANCELLATION_CHECK_INTERVAL - 1)) == 0
-                                    && control.interrupted()) {
-                                return INTERRUPTED;
-                            }
-                            Block found = blocks.getBlock(bx, yLow + dy, bz, Block.Getter.Condition.TYPE);
-                            k |= bit;
-                            known[slot] = k;
-                            if (!avoidsAir && found.air()) continue;
-                            InfluenceResult hit = match(found);
-                            if (hit != null) {
-                                matched[slot] |= bit;
-                                return singleHitResult != null
-                                        ? singleHitResult
-                                        : exactScan(blocks, cx, cy, cz, control);
-                            }
-                        } else if ((matched[slot] & bit) != 0L) {
-                            return singleHitResult != null
-                                    ? singleHitResult
-                                    : exactScan(blocks, cx, cy, cz, control);
+                        int cell = Long.numberOfTrailingZeros(unread);
+                        Block found = blocks.getBlock(bx, yOrigin + cell, bz, Block.Getter.Condition.TYPE);
+                        known[slot] |= 1L << cell;
+                        if (!avoidsAir && found.air()) continue;
+                        if (match(found) != null) {
+                            matched[slot] |= 1L << cell;
+                            return hit(blocks, cx, cy, cz, control);
                         }
                     }
                 }
             }
-            if (colKeys[centerSlot] != centerKey) {
-                colKeys[centerSlot] = centerKey;
-                known[centerSlot] = 0L;
-                matched[centerSlot] = 0L;
-                cleanCell[centerSlot] = centerBit;
-            } else {
-                cleanCell[centerSlot] |= centerBit;
-            }
+            cleanCell[centerSlot] |= centerBit;
             return InfluenceResult.NONE;
         }
 
-        private InfluenceResult exactScan(
-                Block.Getter blocks, int cx, int cy, int cz, SearchControl control) {
+        /** The slot of column (x, z), emptied first if it still holds another column. */
+        private int slotFor(int x, int z) {
+            int slot = ((x & coordMask) << xShift) | (z & coordMask);
+            long key = ((long) x << 32) | (z & 0xFFFF_FFFFL);
+            if (colKeys[slot] != key) {
+                colKeys[slot] = key;
+                known[slot] = 0L;
+                matched[slot] = 0L;
+                cleanCell[slot] = 0L;
+            }
+            return slot;
+        }
+
+        private InfluenceResult hit(Block.Getter blocks, int cx, int cy, int cz, SearchControl control) {
+            return singleHitResult != null ? singleHitResult : firstHit(blocks, cx, cy, cz, control);
+        }
+
+        /**
+         * With several avoided blocks the reason depends on which one is met
+         * first, so this walks the cube in the uncached scan's order. Cells
+         * known to be clear are still skipped.
+         */
+        private InfluenceResult firstHit(Block.Getter blocks, int cx, int cy, int cz, SearchControl control) {
             int r = radius;
             boolean interruptible = control.interruptible();
             int reads = 0;
             for (int bx = cx - r, maxX = cx + r; bx <= maxX; bx++) {
-                int slotX = (bx & coordMask) << xShift;
-                long keyX = (long) bx << 32;
                 for (int by = cy - r, maxY = cy + r; by <= maxY; by++) {
-                    int bitIdx = by - yOrigin;
-                    long bit = 1L << bitIdx;
+                    long bit = 1L << (by - yOrigin);
                     for (int bz = cz - r, maxZ = cz + r; bz <= maxZ; bz++) {
-                        int slot = slotX | (bz & coordMask);
-                        long key = keyX | (bz & 0xFFFF_FFFFL);
-                        long k;
-                        if (colKeys[slot] != key) {
-                            colKeys[slot] = key;
-                            known[slot] = 0L;
-                            matched[slot] = 0L;
-                            cleanCell[slot] = 0L;
-                            k = 0L;
-                        } else {
-                            k = known[slot];
+                        int slot = slotFor(bx, bz);
+                        boolean knownClear = (known[slot] & ~matched[slot] & bit) != 0L;
+                        if (knownClear) continue;
+                        if (interruptible && (reads++ & (CANCELLATION_CHECK_INTERVAL - 1)) == 0
+                                && control.interrupted()) {
+                            return INTERRUPTED;
                         }
-                        if ((k & bit) == 0L) {
-                            if (interruptible && (reads++ & (CANCELLATION_CHECK_INTERVAL - 1)) == 0
-                                    && control.interrupted()) {
-                                return INTERRUPTED;
-                            }
-                            Block found = blocks.getBlock(bx, by, bz, Block.Getter.Condition.TYPE);
-                            known[slot] = k | bit;
-                            if (!avoidsAir && found.air()) continue;
-                            InfluenceResult hit = match(found);
-                            if (hit != null) {
-                                matched[slot] |= bit;
-                                return hit;
-                            }
-                        } else if ((matched[slot] & bit) != 0L) {
-                            InfluenceResult hit = match(blocks.getBlock(bx, by, bz, Block.Getter.Condition.TYPE));
-                            if (hit != null) return hit;
+                        InfluenceResult hit = match(blocks.getBlock(bx, by, bz, Block.Getter.Condition.TYPE));
+                        known[slot] |= bit;
+                        if (hit != null) {
+                            matched[slot] |= bit;
+                            return hit;
                         }
                     }
                 }
@@ -327,9 +285,14 @@ public final class BlockAvoidanceInfluence implements NavigationInfluence {
         }
 
         private void recenter(int cy) {
-            long base = Math.clamp((long) cy - 32L,
-                    Integer.MIN_VALUE, (long) Integer.MAX_VALUE - 63L);
-            this.yOrigin = (int) base;
+            if (initialized) {
+                Arrays.fill(known, 0L);
+                Arrays.fill(matched, 0L);
+                Arrays.fill(cleanCell, 0L);
+            }
+            initialized = true;
+            int highestOrigin = Integer.MAX_VALUE - WINDOW_HEIGHT + 1;
+            yOrigin = Math.clamp(cy - WINDOW_HEIGHT / 2L, Integer.MIN_VALUE, highestOrigin);
         }
     }
 }

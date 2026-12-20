@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding.influence;
 
-import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityType;
@@ -22,8 +21,6 @@ public record EntitySnapshot(UUID uuid, EntityType type, Vec position) {
 
     public static EntitySnapshot capture(Entity entity) {
         if (entity == null) throw new IllegalArgumentException("entity");
-        Point position = entity.getPosition();
-        return new EntitySnapshot(entity.getUuid(), entity.getEntityType(),
-                new Vec(position.x(), position.y(), position.z()));
+        return new EntitySnapshot(entity.getUuid(), entity.getEntityType(), entity.getPosition().asVec());
     }
 }

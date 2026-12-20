@@ -22,8 +22,7 @@ public final class NavigationPlanCache<K> {
         plans = new LinkedHashMap<>(16, 0.75f, true);
     }
 
-    public synchronized void put(K key, long worldRevision,
-                                 NavigationPlan plan) {
+    public synchronized void put(K key, long worldRevision, NavigationPlan plan) {
         if (key == null || plan == null || !plan.usable()) {
             throw new IllegalArgumentException("key and usable plan required");
         }
@@ -33,8 +32,7 @@ public final class NavigationPlanCache<K> {
         if (plans.size() > capacity) plans.pollFirstEntry();
     }
 
-    public synchronized Optional<NavigationPlan> get(
-            K key, long worldRevision) {
+    public synchronized Optional<NavigationPlan> get(K key, long worldRevision) {
         if (key == null) return Optional.empty();
         Entry entry = plans.get(key);
         if (entry == null || entry.worldRevision > worldRevision) return Optional.empty();
@@ -47,12 +45,12 @@ public final class NavigationPlanCache<K> {
 
     /** Also checks that the replaying entity begins near the stored start. */
     public synchronized Optional<NavigationPlan> get(
-            K key, long worldRevision, Point currentStart,
-            double maximumStartDistance) {
-        if (currentStart == null || !Double.isFinite(maximumStartDistance)
-                || maximumStartDistance < 0) return Optional.empty();
-        return get(key, worldRevision).filter(plan ->
-                plan.start().distance(currentStart) <= maximumStartDistance);
+            K key, long worldRevision, Point currentStart, double maximumStartDistance) {
+        if (currentStart == null || !Double.isFinite(maximumStartDistance) || maximumStartDistance < 0) {
+            return Optional.empty();
+        }
+        return get(key, worldRevision)
+                .filter(plan -> plan.start().distance(currentStart) <= maximumStartDistance);
     }
 
     public synchronized void invalidate(K key) {

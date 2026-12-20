@@ -83,7 +83,7 @@ class BlockManipulationTest {
     void doorFlagAndFamilySetComposeAndSurviveInheritance() {
         MobTraversalProfile flagLast = MobTraversalProfile.builder("flag_last")
                 .blockManipulation(BlockManipulationCapabilities
-                        .of(OpenableBlockFamily.values()).closingBehind())
+                        .of(OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR, OpenableBlockFamily.FENCE_GATE).closingBehind())
                 .canOpenDoors(false)
                 .build();
         MobTraversalProfile flagFirst = MobTraversalProfile.builder("flag_first")
@@ -145,7 +145,7 @@ class BlockManipulationTest {
         MobTraversalProfile manipulating = MobTraversalProfile
                 .builder("manipulating")
                 .blockManipulation(BlockManipulationCapabilities.of(
-                        OpenableBlockFamily.values()))
+                        OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR, OpenableBlockFamily.FENCE_GATE))
                 .build();
 
         assertEquals(TerrainType.TRAPDOOR, classify(world, 0, plain));
@@ -200,7 +200,7 @@ class BlockManipulationTest {
                 MobTraversalProfile.VILLAGER.collisionView(world);
         Block.Getter everything = MobTraversalProfile.builder("everything")
                 .blockManipulation(BlockManipulationCapabilities.of(
-                        OpenableBlockFamily.values()))
+                        OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR, OpenableBlockFamily.FENCE_GATE))
                 .build().collisionView(world);
 
         assertTrue(block(doorsOnly, 0).air());
@@ -231,8 +231,13 @@ class BlockManipulationTest {
                 BlockTraversalData.openableFamily(Block.COPPER_TRAPDOOR));
         assertEquals(OpenableBlockFamily.FENCE_GATE,
                 BlockTraversalData.openableFamily(Block.OAK_FENCE_GATE));
-        assertNull(BlockTraversalData.openableFamily(Block.IRON_DOOR));
-        assertNull(BlockTraversalData.openableFamily(Block.IRON_TRAPDOOR));
+        // Iron has families of its own, which nothing opens unless told to.
+        assertEquals(OpenableBlockFamily.IRON_DOOR, BlockTraversalData.openableFamily(Block.IRON_DOOR));
+        assertEquals(OpenableBlockFamily.IRON_TRAPDOOR, BlockTraversalData.openableFamily(Block.IRON_TRAPDOOR));
+        assertFalse(BlockManipulationCapabilities.of(OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR)
+                .manipulates(BlockTraversalData.openableFamily(Block.IRON_DOOR)));
+        assertTrue(BlockManipulationCapabilities.EVERYTHING
+                .manipulates(BlockTraversalData.openableFamily(Block.IRON_TRAPDOOR)));
         assertNull(BlockTraversalData.openableFamily(Block.OAK_FENCE));
         assertNull(BlockTraversalData.openableFamily(Block.LILY_PAD));
     }

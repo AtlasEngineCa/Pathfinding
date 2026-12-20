@@ -41,16 +41,13 @@ public final class JumpArc {
      * stepped the box straight past a block between two samples.
      */
     private static int samples(Point from, Point to) {
-        double horizontal = Math.hypot(
-                to.x() - from.x(), to.z() - from.z());
+        double horizontal = Math.hypot(to.x() - from.x(), to.z() - from.z());
         return Math.max(8, (int) Math.ceil(horizontal * 16));
     }
 
-    private static Point sample(Point from, Point to, double apexClearance,
-                                int sample, int samples) {
+    private static Point sample(Point from, Point to, double apexClearance, int sample, int samples) {
         double t = (double) sample / samples;
-        return new Vec(
-                from.x() + (to.x() - from.x()) * t,
+        return new Vec(from.x() + (to.x() - from.x()) * t,
                 from.y() + height(to.y() - from.y(), apexClearance, t),
                 from.z() + (to.z() - from.z()) * t);
     }
@@ -95,8 +92,7 @@ public final class JumpArc {
      */
     public static double headroom(double rise, double apexClearance) {
         double peak = peak(rise, apexClearance);
-        return Math.max(DRAG_SKEW * peak,
-                DESCENT_TICK * Math.sqrt(peak - rise));
+        return Math.max(DRAG_SKEW * peak, DESCENT_TICK * Math.sqrt(peak - rise));
     }
 
     /**
@@ -106,18 +102,15 @@ public final class JumpArc {
      *
      * @param budget per-sample search accounting, or null when live
      */
-    public static boolean clear(Block.Getter blocks, BoundingBox box,
-                                Point from, Point to, double apexClearance,
-                                BooleanSupplier budget) {
+    public static boolean clear(Block.Getter blocks, BoundingBox box, Point from, Point to,
+                                double apexClearance, BooleanSupplier budget) {
         double rise = to.y() - from.y();
         double peak = peak(rise, apexClearance);
         double headroom = headroom(rise, apexClearance);
-        if (openAirEnvelope(blocks, box, from, to, peak, headroom, budget)) {
-            return true;
-        }
+        if (openAirEnvelope(blocks, box, from, to, peak, headroom, budget)) return true;
         if (budget != null && !budget.getAsBoolean()) return false;
-        BoundingBox grown = new BoundingBox(box.relativeStart(), box.relativeEnd()
-                .withY(box.relativeEnd().y() + headroom));
+        BoundingBox grown = new BoundingBox(
+                box.relativeStart(), box.relativeEnd().withY(box.relativeEnd().y() + headroom));
         // A sweep discards whatever the box already overlaps when it starts,
         // and the grown box reaches above the standing one, so the takeoff
         // is the one position no sweep along the arc can judge.
@@ -131,8 +124,7 @@ public final class JumpArc {
                     previous.asPos(), next.sub(previous).asVec(), null, false);
             // A vertical contact on the final segment is the box settling
             // onto the landing surface.
-            if (result.newPosition().distance(next) > 1.0e-5
-                    || result.collisionX() || result.collisionZ()
+            if (result.newPosition().distance(next) > 1.0e-5 || result.collisionX() || result.collisionZ()
                     || result.collisionY() && sample < samples) {
                 return false;
             }
@@ -160,13 +152,9 @@ public final class JumpArc {
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
                 Block below = blocks.getBlock(x, minY - 1, z, Block.Getter.Condition.TYPE);
-                if (!below.air() && below.collisionShape().relativeEnd().y() > 1.0) {
-                    return false;
-                }
+                if (!below.air() && below.collisionShape().relativeEnd().y() > 1.0) return false;
                 for (int y = minY; y <= maxY; y++) {
-                    if (!blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE).air()) {
-                        return false;
-                    }
+                    if (!blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE).air()) return false;
                 }
             }
         }

@@ -32,10 +32,8 @@ public final class PathSearch {
     private int examined;
     private boolean distanceRejected;
 
-    private PathSearch(
-            NodeEvaluator evaluator, List<? extends Point> destinations,
-            double distanceLimit, int arrivalRadius, int expansionLimit,
-            SearchControl control) {
+    private PathSearch(NodeEvaluator evaluator, List<? extends Point> destinations, double distanceLimit,
+                       int arrivalRadius, int expansionLimit, SearchControl control) {
         this.evaluator = evaluator;
         this.targets = new TargetSelection(destinations);
         this.distanceLimit = distanceLimit;
@@ -45,20 +43,15 @@ public final class PathSearch {
         this.origin = evaluator.getStart();
     }
 
-    public static PathResult find(NodeEvaluator evaluator,
-                                  List<? extends Point> destinations,
-                                  double maxPathLength, int reachRange, int maxVisited,
-                                  SearchControl control) {
-        return new PathSearch(evaluator, destinations, maxPathLength,
-                reachRange, maxVisited, control).execute();
+    public static PathResult find(NodeEvaluator evaluator, List<? extends Point> destinations,
+                                  double maxPathLength, int reachRange, int maxVisited, SearchControl control) {
+        return new PathSearch(evaluator, destinations, maxPathLength, reachRange, maxVisited, control).execute();
     }
 
     private PathResult execute() {
         if (origin == null) return PathResult.INVALID_REQUEST;
         seedFrontier();
-        for (int attempts = 1;
-             attempts < expansionLimit && !frontier.isEmpty();
-             attempts++) {
+        for (int attempts = 1; attempts < expansionLimit && !frontier.isEmpty(); attempts++) {
             PathResult interrupted = interruptedResult();
             if (interrupted != null) return interrupted;
 
@@ -67,8 +60,7 @@ public final class PathSearch {
             expanded++;
             SearchNode reached = reachedTarget(current);
             if (reached != null) return result(PathStatus.FOUND, reached, PathStop.REACHED);
-            if (evaluator.exceedsPathLength(
-                    origin, current, distanceLimit)) {
+            if (evaluator.exceedsPathLength(origin, current, distanceLimit)) {
                 distanceRejected = true;
                 continue;
             }
@@ -148,8 +140,7 @@ public final class PathSearch {
      */
     private PathStop frontierStop() {
         if (!frontier.isEmpty()) return PathStop.FRONTIER_TRUNCATED;
-        return distanceRejected
-                ? PathStop.LENGTH_BOUNDED : PathStop.FRONTIER_EXHAUSTED;
+        return distanceRejected ? PathStop.LENGTH_BOUNDED : PathStop.FRONTIER_EXHAUSTED;
     }
 
     private PathResult result(PathStatus status, SearchNode end, PathStop stop) {

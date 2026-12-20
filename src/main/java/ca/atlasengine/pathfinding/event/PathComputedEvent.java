@@ -20,8 +20,7 @@ public final class PathComputedEvent extends EntityNavigationEvent {
     private final PathStop stop;
     private final List<PathNode> nodes;
 
-    public PathComputedEvent(EntityNavigationController controller,
-                             PathStatus status, PathStop stop,
+    public PathComputedEvent(EntityNavigationController controller, PathStatus status, PathStop stop,
                              List<PathNode> nodes) {
         super(controller);
         if (status == null || stop == null || nodes == null) {

@@ -8,224 +8,164 @@ import java.util.List;
 /**
  * Structure-of-arrays tracker for one or more search destinations.
  *
- * <p>Keeps the single-target common case in scalar fields. For multi-target
- * searches, targets are grouped into spatial AABB blocks of 8 sorted along
- * their widest spread axis so distant target clusters are pruned in O(1)
- * during heuristic evaluation, while preserving exact Euclidean distances and
- * deterministic tie-breaking on partial or reach-range termination.</p>
+ * <p>A single target, the common case, only tracks its closest observed node.
+ * For larger multi-target searches the targets are sorted along their widest
+ * spread axis and grouped into runs of 8 with a bounding box each, so distant
+ * clusters are pruned in O(1) during heuristic evaluation while distances stay
+ * exact and tie-breaking on partial or reach-range termination stays
+ * deterministic.</p>
  */
 final class TargetSelection {
     private static final int BLOCK_SIZE = 8;
+    /** Ints per block in {@link #bounds}: min and max for each of x, y, z. */
+    private static final int BOUNDS = 6;
 
     private final int count;
-    private final int x0, y0, z0;
-    private double bestSquared0 = Double.POSITIVE_INFINITY;
-    private SearchNode best0;
-
     private final int[] xs, ys, zs;
-    private final int[] origIndex;
-    private final int blockCount;
-    private final int[] bMinX, bMaxX, bMinY, bMaxY, bMinZ, bMaxZ;
+    /** Each stored target's index in the caller's list, which breaks ties. Null while in caller order. */
+    private final int[] order;
+    /** Bounding box of each run of {@link #BLOCK_SIZE} targets, or empty when there are too few to group. */
+    private final int[] bounds;
     private int lastHitBlock;
 
+    /** Single target: the closest node seen so far. */
+    private SearchNode best;
+    private double bestSquared = Double.POSITIVE_INFINITY;
+
+    /** Several targets: every node seen, so the closest to each can be found once the search ends. */
     private SearchNode[] observed;
     private int observedCount;
 
     TargetSelection(List<? extends Point> destinations) {
-        this.count = destinations.size();
-        if (count == 1) {
-            Point p = destinations.getFirst();
-            this.x0 = p.blockX();
-            this.y0 = p.blockY();
-            this.z0 = p.blockZ();
-            this.xs = null;
-            this.ys = null;
-            this.zs = null;
-            this.origIndex = null;
-            this.blockCount = 0;
-            this.bMinX = this.bMaxX = this.bMinY = this.bMaxY = this.bMinZ = this.bMaxZ = null;
-            this.observed = null;
-            return;
-        }
-        this.x0 = 0;
-        this.y0 = 0;
-        this.z0 = 0;
-        int[] rawX = new int[count];
-        int[] rawY = new int[count];
-        int[] rawZ = new int[count];
-        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
-        int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
-        int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+        count = destinations.size();
+        int[] rawX = new int[count], rawY = new int[count], rawZ = new int[count];
         for (int i = 0; i < count; i++) {
-            Point p = destinations.get(i);
-            int x = p.blockX(), y = p.blockY(), z = p.blockZ();
-            rawX[i] = x;
-            rawY[i] = y;
-            rawZ[i] = z;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-            if (z < minZ) minZ = z;
-            if (z > maxZ) maxZ = z;
+            Point point = destinations.get(i);
+            rawX[i] = point.blockX();
+            rawY[i] = point.blockY();
+            rawZ[i] = point.blockZ();
         }
-        this.observed = new SearchNode[64];
+        observed = count == 1 ? null : new SearchNode[64];
         if (count <= BLOCK_SIZE) {
-            this.xs = rawX;
-            this.ys = rawY;
-            this.zs = rawZ;
-            this.origIndex = null;
-            this.blockCount = 0;
-            this.bMinX = this.bMaxX = this.bMinY = this.bMaxY = this.bMinZ = this.bMaxZ = null;
+            xs = rawX;
+            ys = rawY;
+            zs = rawZ;
+            order = null;
+            bounds = new int[0];
             return;
         }
-        // Sort target indices along the axis of widest spread to maximize AABB pruning.
-        long spanX = (long) maxX - minX;
-        long spanY = (long) maxY - minY;
-        long spanZ = (long) maxZ - minZ;
-        int[] primary = spanX >= spanZ && spanX >= spanY ? rawX : (spanZ >= spanY ? rawZ : rawY);
-        int[] order = new int[count];
-        for (int i = 0; i < count; i++) order[i] = i;
-        // Stable insertion sort on primitive indices (count is typically <= 128; avoids boxing).
-        for (int i = 1; i < count; i++) {
-            int keyIdx = order[i];
-            int keyVal = primary[keyIdx];
-            int j = i - 1;
-            while (j >= 0 && primary[order[j]] > keyVal) {
-                order[j + 1] = order[j];
-                j--;
-            }
-            order[j + 1] = keyIdx;
-        }
-        this.xs = new int[count];
-        this.ys = new int[count];
-        this.zs = new int[count];
-        this.origIndex = new int[count];
+        // Sorting along the widest axis keeps each run compact. The original
+        // index in the low bits makes the sort stable.
+        long spanX = span(rawX), spanY = span(rawY), spanZ = span(rawZ);
+        int[] primary = spanX >= spanZ && spanX >= spanY ? rawX : spanZ >= spanY ? rawZ : rawY;
+        long[] sorted = new long[count];
+        for (int i = 0; i < count; i++) sorted[i] = (long) primary[i] << 32 | i;
+        Arrays.sort(sorted);
+        xs = new int[count];
+        ys = new int[count];
+        zs = new int[count];
+        order = new int[count];
+        bounds = new int[(count + BLOCK_SIZE - 1) / BLOCK_SIZE * BOUNDS];
         for (int i = 0; i < count; i++) {
-            int idx = order[i];
-            xs[i] = rawX[idx];
-            ys[i] = rawY[idx];
-            zs[i] = rawZ[idx];
-            origIndex[i] = idx;
-        }
-        this.blockCount = (count + BLOCK_SIZE - 1) / BLOCK_SIZE;
-        this.bMinX = new int[blockCount];
-        this.bMaxX = new int[blockCount];
-        this.bMinY = new int[blockCount];
-        this.bMaxY = new int[blockCount];
-        this.bMinZ = new int[blockCount];
-        this.bMaxZ = new int[blockCount];
-        for (int b = 0; b < blockCount; b++) {
-            int start = b * BLOCK_SIZE;
-            int end = Math.min(start + BLOCK_SIZE, count);
-            int bxMin = Integer.MAX_VALUE, bxMax = Integer.MIN_VALUE;
-            int byMin = Integer.MAX_VALUE, byMax = Integer.MIN_VALUE;
-            int bzMin = Integer.MAX_VALUE, bzMax = Integer.MIN_VALUE;
-            for (int i = start; i < end; i++) {
-                int x = xs[i], y = ys[i], z = zs[i];
-                if (x < bxMin) bxMin = x;
-                if (x > bxMax) bxMax = x;
-                if (y < byMin) byMin = y;
-                if (y > byMax) byMax = y;
-                if (z < bzMin) bzMin = z;
-                if (z > bzMax) bzMax = z;
-            }
-            bMinX[b] = bxMin;
-            bMaxX[b] = bxMax;
-            bMinY[b] = byMin;
-            bMaxY[b] = byMax;
-            bMinZ[b] = bzMin;
-            bMaxZ[b] = bzMax;
+            int source = (int) sorted[i];
+            order[i] = source;
+            xs[i] = rawX[source];
+            ys[i] = rawY[source];
+            zs[i] = rawZ[source];
+            int block = i / BLOCK_SIZE * BOUNDS;
+            boolean first = i % BLOCK_SIZE == 0;
+            widen(block, xs[i], first);
+            widen(block + 2, ys[i], first);
+            widen(block + 4, zs[i], first);
         }
     }
 
+    private static long span(int[] values) {
+        int min = values[0], max = values[0];
+        for (int value : values) {
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+        }
+        return (long) max - min;
+    }
+
+    private void widen(int slot, int value, boolean first) {
+        bounds[slot] = first ? value : Math.min(bounds[slot], value);
+        bounds[slot + 1] = first ? value : Math.max(bounds[slot + 1], value);
+    }
+
+    /** Records a newly discovered node and returns its distance to the nearest target. */
     float observe(SearchNode node) {
-        int nx = node.x;
-        int ny = node.y;
-        int nz = node.z;
+        int nx = node.x, ny = node.y, nz = node.z;
         if (count == 1) {
-            double dx = (double) x0 - nx;
-            double dy = (double) y0 - ny;
-            double dz = (double) z0 - nz;
+            double dx = (double) xs[0] - nx;
+            double dy = (double) ys[0] - ny;
+            double dz = (double) zs[0] - nz;
             double squared = dx * dx + dy * dy + dz * dz;
-            if (squared < bestSquared0) {
-                bestSquared0 = squared;
-                best0 = node;
+            if (squared < bestSquared) {
+                bestSquared = squared;
+                best = node;
             }
             return (float) Math.sqrt(squared);
         }
-        if (observedCount == observed.length) {
-            observed = Arrays.copyOf(observed, observed.length << 1);
-        }
+        if (observedCount == observed.length) observed = Arrays.copyOf(observed, observed.length << 1);
         observed[observedCount++] = node;
-        if (blockCount == 0) {
-            double nearest = Double.POSITIVE_INFINITY;
-            int[] xs = this.xs, ys = this.ys, zs = this.zs;
-            for (int i = 0, n = count; i < n; i++) {
-                double dx = (double) xs[i] - nx;
-                double dy = (double) ys[i] - ny;
-                double dz = (double) zs[i] - nz;
-                double sq = dx * dx + dy * dy + dz * dz;
-                if (sq < nearest) nearest = sq;
-            }
-            return (float) Math.sqrt(nearest);
+        if (bounds.length == 0) {
+            return (float) Math.sqrt(nearestSquared(0, count, nx, ny, nz, Double.POSITIVE_INFINITY));
         }
+        // Neighbouring nodes are usually nearest the same cluster, so starting
+        // with the last hit gives the tightest bound to prune the rest with.
         int bestBlock = lastHitBlock;
-        double nearest = scanBlock(bestBlock, nx, ny, nz, Double.POSITIVE_INFINITY);
-        for (int b = 0, nb = blockCount; b < nb; b++) {
-            if (b == lastHitBlock) continue;
-            double dx = nx < bMinX[b] ? (double) bMinX[b] - nx : (nx > bMaxX[b] ? (double) nx - bMaxX[b] : 0.0);
-            double dy = ny < bMinY[b] ? (double) bMinY[b] - ny : (ny > bMaxY[b] ? (double) ny - bMaxY[b] : 0.0);
-            double dz = nz < bMinZ[b] ? (double) bMinZ[b] - nz : (nz > bMaxZ[b] ? (double) nz - bMaxZ[b] : 0.0);
+        double nearest = nearestInBlock(bestBlock, nx, ny, nz, Double.POSITIVE_INFINITY);
+        for (int block = 0; block * BOUNDS < bounds.length; block++) {
+            if (block == lastHitBlock) continue;
+            int slot = block * BOUNDS;
+            double dx = outside(nx, bounds[slot], bounds[slot + 1]);
+            double dy = outside(ny, bounds[slot + 2], bounds[slot + 3]);
+            double dz = outside(nz, bounds[slot + 4], bounds[slot + 5]);
             if (dx * dx + dy * dy + dz * dz >= nearest) continue;
-            double candidate = scanBlock(b, nx, ny, nz, nearest);
+            double candidate = nearestInBlock(block, nx, ny, nz, nearest);
             if (candidate < nearest) {
                 nearest = candidate;
-                bestBlock = b;
+                bestBlock = block;
             }
         }
         lastHitBlock = bestBlock;
         return (float) Math.sqrt(nearest);
     }
 
-    private double scanBlock(int block, int nx, int ny, int nz, double best) {
+    private static double outside(int value, int min, int max) {
+        return value < min ? (double) min - value : value > max ? (double) value - max : 0.0;
+    }
+
+    private double nearestInBlock(int block, int nx, int ny, int nz, double best) {
         int start = block * BLOCK_SIZE;
-        int end = Math.min(start + BLOCK_SIZE, count);
+        return nearestSquared(start, Math.min(start + BLOCK_SIZE, count), nx, ny, nz, best);
+    }
+
+    private double nearestSquared(int from, int to, int nx, int ny, int nz, double nearest) {
         int[] xs = this.xs, ys = this.ys, zs = this.zs;
-        double nearest = best;
-        for (int i = start; i < end; i++) {
+        for (int i = from; i < to; i++) {
             double dx = (double) xs[i] - nx;
             double dy = (double) ys[i] - ny;
             double dz = (double) zs[i] - nz;
-            double sq = dx * dx + dy * dy + dz * dz;
-            if (sq < nearest) nearest = sq;
+            double squared = dx * dx + dy * dy + dz * dz;
+            if (squared < nearest) nearest = squared;
         }
         return nearest;
     }
 
+    /** The node to end on once {@code current} is within {@code radius} of a target, or null if it is not. */
     SearchNode selectReached(SearchNode current, int radius) {
-        if (count == 1) {
-            if (manhattan(current, x0, y0, z0) > radius) return null;
-            return manhattan(best0, x0, y0, z0) <= radius ? best0 : current;
-        }
-        if (radius == 0) {
-            int cx = current.x, cy = current.y, cz = current.z;
-            int[] xs = this.xs, ys = this.ys, zs = this.zs;
-            for (int i = 0, n = count; i < n; i++) {
-                if (xs[i] == cx && ys[i] == cy && zs[i] == cz) return current;
-            }
-            return null;
-        }
         SearchNode selected = null;
         int selectedOrder = Integer.MAX_VALUE;
-        int[] xs = this.xs, ys = this.ys, zs = this.zs;
-        for (int i = 0, n = count; i < n; i++) {
-            int tx = xs[i], ty = ys[i], tz = zs[i];
-            if (manhattan(current, tx, ty, tz) > radius) continue;
-            SearchNode bestNode = closestObserved(tx, ty, tz);
+        for (int i = 0; i < count; i++) {
+            if (manhattan(current, i) > radius) continue;
+            if (radius == 0) return current;
             // The closest Euclidean approach can fall outside the Manhattan radius.
-            SearchNode candidate = manhattan(bestNode, tx, ty, tz) <= radius ? bestNode : current;
-            int order = origIndex == null ? i : origIndex[i];
+            SearchNode closest = closestObserved(i);
+            SearchNode candidate = manhattan(closest, i) <= radius ? closest : current;
+            int order = orderOf(i);
             if (selected == null || candidate.depth < selected.depth
                     || (candidate.depth == selected.depth && order < selectedOrder)) {
                 selected = candidate;
@@ -235,21 +175,19 @@ final class TargetSelection {
         return selected;
     }
 
+    /** The observed node that came closest to any target, for a search that reached none. */
     SearchNode selectUnreached() {
-        if (count == 1) return best0;
         SearchNode selected = null;
         long selectedDistance = Long.MAX_VALUE;
         int selectedOrder = Integer.MAX_VALUE;
-        int[] xs = this.xs, ys = this.ys, zs = this.zs;
-        for (int i = 0, n = count; i < n; i++) {
-            int tx = xs[i], ty = ys[i], tz = zs[i];
-            SearchNode bestNode = closestObserved(tx, ty, tz);
-            long distance = manhattan(bestNode, tx, ty, tz);
-            int order = origIndex == null ? i : origIndex[i];
+        for (int i = 0; i < count; i++) {
+            SearchNode closest = closestObserved(i);
+            long distance = manhattan(closest, i);
+            int order = orderOf(i);
             if (selected == null || distance < selectedDistance
-                    || (distance == selectedDistance && (bestNode.depth < selected.depth
-                    || (bestNode.depth == selected.depth && order < selectedOrder)))) {
-                selected = bestNode;
+                    || (distance == selectedDistance && (closest.depth < selected.depth
+                    || (closest.depth == selected.depth && order < selectedOrder)))) {
+                selected = closest;
                 selectedDistance = distance;
                 selectedOrder = order;
             }
@@ -257,7 +195,13 @@ final class TargetSelection {
         return selected;
     }
 
-    private SearchNode closestObserved(int tx, int ty, int tz) {
+    private int orderOf(int target) {
+        return order == null ? target : order[target];
+    }
+
+    private SearchNode closestObserved(int target) {
+        if (count == 1) return best;
+        int tx = xs[target], ty = ys[target], tz = zs[target];
         SearchNode bestNode = null;
         double bestSq = Double.POSITIVE_INFINITY;
         SearchNode[] nodes = this.observed;
@@ -275,8 +219,8 @@ final class TargetSelection {
         return bestNode;
     }
 
-    private static long manhattan(SearchNode node, int x, int y, int z) {
-        return Math.abs((long) node.x - x) + Math.abs((long) node.y - y)
-                + Math.abs((long) node.z - z);
+    private long manhattan(SearchNode node, int target) {
+        return Math.abs((long) node.x - xs[target]) + Math.abs((long) node.y - ys[target])
+                + Math.abs((long) node.z - zs[target]);
     }
 }

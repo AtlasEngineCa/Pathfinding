@@ -860,6 +860,75 @@ class AdaptiveNavigationCoordinatorTest {
     }
 
     /**
+     * A submitter that refuses work hands the caller no handle to close, so
+     * the membership joined for that request must not outlive the failure.
+     */
+    @Test
+    void aSubmitterFailureLeavesNoMembershipBehind() {
+        SharedMeshPolicy config = SharedMeshPolicy.builder()
+                .targetIdleTicks(2).regionIdleTicks(4).build();
+        SharedMeshCoordinator coordinator = new SharedMeshCoordinator(
+                (actor, request) -> {
+                    throw new IllegalStateException("scheduler is closed");
+                }, config, new NavigationMetrics());
+        NavigationRequest request = request(new TestWorld(),
+                new Pos(1, 1, 1), new Pos(20, 1, 1), SMALL, GROUND);
+
+        assertThrows(IllegalStateException.class, () -> coordinator.request(
+                "refused-mob", "player", 1, 0, request));
+
+        assertEquals(0, coordinator.stats().actors(),
+                "a request that returned no handle still holds a membership");
+        coordinator.tick(10);
+        assertEquals(0, coordinator.stats().regions(),
+                "the orphaned membership pins its region forever");
+        coordinator.close();
+    }
+
+    /**
+     * A certificate the node budget keeps out of the mesh can never be
+     * composed, so a region that promotes and demotes repeatedly around one
+     * resident member must not collect one batch of them per cycle.
+     */
+    @Test
+    void certificatesTheMeshCannotRetainDoNotAccumulateAcrossPromotionCycles() {
+        AtomicInteger searches = new AtomicInteger();
+        SharedMeshPolicy config = SharedMeshPolicy.builder()
+                .promotionRequests(3).retentionRequests(2)
+                .maximumNodesPerRegion(2)
+                .targetIdleTicks(2).regionIdleTicks(1_000).build();
+        SharedMeshCoordinator coordinator = new SharedMeshCoordinator(
+                (actor, request) -> completedPlan(request, searches),
+                config, new NavigationMetrics());
+        TestWorld world = new TestWorld();
+        Pos target = new Pos(20.5, 1, 1.5);
+        SharedMeshHandle resident = coordinator.request("resident", "player",
+                1, 0, request(world, new Pos(1.5, 1, 1.5), target, SMALL, GROUND));
+
+        long tick = 0;
+        for (int cycle = 0; cycle < 12; cycle++) {
+            List<SharedMeshHandle> wave = new ArrayList<>();
+            for (int mob = 0; mob < 3; mob++) {
+                wave.add(coordinator.request("wave-" + mob, "player", 1, tick,
+                        request(world, new Pos(2.5 + mob, 1, 2.5 + cycle),
+                                target, SMALL, GROUND)));
+            }
+            assertEquals(1, coordinator.stats().promotedRegions());
+            wave.forEach(SharedMeshHandle::close);
+            tick += 2;
+            coordinator.tick(tick);
+            assertEquals(0, coordinator.stats().promotedRegions());
+        }
+
+        SharedMeshRetention retained = coordinator.stats();
+        assertEquals(1, retained.targets(), retained::toString);
+        assertTrue(retained.certifiedPlans() <= config.promotionRequests(),
+                () -> "unretainable certificates piled up: " + retained);
+        resident.close();
+        coordinator.close();
+    }
+
+    /**
      * An integrator that rebuilds its influences per entity supplies objects
      * that are equal but never identical. Those requests are interchangeable
      * and must reach the same shared region as one shared instance does.

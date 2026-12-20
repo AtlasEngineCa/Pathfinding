@@ -22,20 +22,15 @@ public final class SpatialPathfinder {
     }
 
     public PathResult findPathToAny(
-            NavigationRequest request, List<? extends Point> destinations,
-            SearchControl control) {
-        NavigationMode type = request.profile().mode();
-        if ((type != NavigationMode.FLYING && type != NavigationMode.WATER)
-                || !allFinite(destinations)) {
+            NavigationRequest request, List<? extends Point> destinations, SearchControl control) {
+        NavigationMode mode = request.profile().mode();
+        if ((mode != NavigationMode.FLYING && mode != NavigationMode.WATER) || !allFinite(destinations)) {
             return PathResult.INVALID_REQUEST;
         }
-        NavigationRequest loaded =
-                request.withBlocks(LoadedBlocks.view(request.blocks()));
-        SpatialNodeEvaluator evaluator = type == NavigationMode.WATER
-                ? new SwimNodeEvaluator(loaded, control)
-                : new FlyNodeEvaluator(loaded, control);
-        return LoadedBlocks.qualify(loaded.blocks(), PathSearch.find(
-                evaluator, destinations, request.maxPathLength(),
-                request.reachRange(), request.maxVisitedNodes(), control));
+        NavigationRequest loaded = request.withBlocks(LoadedBlocks.searchView(request.blocks()));
+        SpatialNodeEvaluator evaluator = mode == NavigationMode.WATER
+                ? new SwimNodeEvaluator(loaded, control) : new FlyNodeEvaluator(loaded, control);
+        return LoadedBlocks.qualify(loaded.blocks(), PathSearch.find(evaluator, destinations,
+                request.maxPathLength(), request.reachRange(), request.maxVisitedNodes(), control));
     }
 }

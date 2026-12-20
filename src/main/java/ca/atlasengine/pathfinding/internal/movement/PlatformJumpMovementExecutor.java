@@ -35,46 +35,39 @@ public final class PlatformJumpMovementExecutor implements MovementExecutor {
         if (!context.platformJumpStarted()) {
             if (!(entity.isOnGround() || context.hasSupportBelow())) return;
             if (!convergedOnTakeoff(context, position, velocity)) return;
-            PlatformJumpCapabilities jump =
-                    context.profile().groundCapabilities().platformJump();
+            PlatformJumpCapabilities jump = context.profile().groundCapabilities().platformJump();
             // The search cleared the landing footprint in its opened states,
             // so opening it is the first act of the jump rather than
             // something that happens on arrival. Every other cell of the arc
             // is swept exactly as it stands, on both sides.
-            BlockManipulator.openLanding(entity.getInstance(),
-                    context.profile().mobProfile(), destination,
-                    entity.getBoundingBox());
-            if (!liveJumpArcClear(context, position, destination, jump)) {
+            BlockManipulator.openLanding(entity.getInstance(), context.profile().mobProfile(),
+                    destination, entity.getBoundingBox());
+            if (!liveJumpArcClear(entity, position, destination, jump)) {
                 refuse(context, velocity);
                 return;
             }
             double rise = destination.y() - position.y();
             double gravity = entity.getAerodynamics().gravity();
             double drag = entity.getAerodynamics().verticalAirResistance();
-            double verticalPerTick = JumpBallistics.launchVerticalVelocity(
-                    rise, jump.apexClearance(), gravity, drag);
-            int flightTicks = JumpBallistics.predictedFlightTicks(
-                    verticalPerTick, rise, gravity, drag);
+            double verticalPerTick =
+                    JumpBallistics.launchVerticalVelocity(rise, jump.apexClearance(), gravity, drag);
+            int flightTicks = JumpBallistics.predictedFlightTicks(verticalPerTick, rise, gravity, drag);
             // An arc the entity's own aerodynamics cannot fly ends in the
             // gap. Both the short launch and the one that never descends are
             // invisible to the purely geometric arc test above.
             if (flightTicks <= 0 || !JumpBallistics.reachesApex(
-                    verticalPerTick, rise, jump.apexClearance(),
-                    gravity, drag)) {
+                    verticalPerTick, rise, jump.apexClearance(), gravity, drag)) {
                 refuse(context, velocity);
                 return;
             }
-            context.startPlatformJump(horizontal
-                    / Math.max(2, flightTicks - 1));
-            velocity = velocity.withY(verticalPerTick
-                    * MovementContext.VELOCITY_PER_BLOCK_PER_TICK);
+            context.startPlatformJump(horizontal / Math.max(2, flightTicks - 1));
+            velocity = velocity.withY(verticalPerTick * MovementContext.VELOCITY_PER_BLOCK_PER_TICK);
         }
         double perTick = Math.min(context.platformJumpSpeed(), horizontal);
         double scale = MovementContext.VELOCITY_PER_BLOCK_PER_TICK;
         Vec steered = horizontal < 1.0e-9
                 ? new Vec(0, velocity.y(), 0)
-                : new Vec(dx / horizontal * perTick * scale,
-                velocity.y(), dz / horizontal * perTick * scale);
+                : new Vec(dx / horizontal * perTick * scale, velocity.y(), dz / horizontal * perTick * scale);
         context.face(dx, destination.y() - position.y(), dz, false);
         entity.setVelocity(steered);
     }
@@ -87,43 +80,33 @@ public final class PlatformJumpMovementExecutor implements MovementExecutor {
      * recomputation it triggers re-emits the identical edge. Converging on
      * the anchor first is what makes the follower's test the planner's test.
      */
-    private static boolean convergedOnTakeoff(
-            MovementContext context, Point position, Vec velocity) {
+    private static boolean convergedOnTakeoff(MovementContext context, Point position, Vec velocity) {
         PathNode takeoff = context.previousNode();
         if (takeoff == null) return true;
         double dx = takeoff.x() - position.x();
         double dz = takeoff.z() - position.z();
         double distance = Math.hypot(dx, dz);
         if (distance <= ALIGNMENT_TOLERANCE) return true;
-        if (context.countPlatformJumpAlignment()
-                > alignmentTickLimit(context, distance)) {
+        int tickLimit = Math.min(ALIGNMENT_TICK_LIMIT,
+                ALIGNMENT_TICK_SLACK + (int) Math.ceil(distance / context.movementPerTick()));
+        if (context.countPlatformJumpAlignment() > tickLimit) {
             refuse(context, velocity);
             return false;
         }
         // One tick of velocity is applied before drag, so the closing step
         // lands on the anchor rather than short of it.
         double step = Math.min(context.movementPerTick(), distance);
-        Vec movement = new Vec(
-                dx / distance * step, 0, dz / distance * step);
+        Vec movement = new Vec(dx / distance * step, 0, dz / distance * step);
         context.face(dx, 0, dz, false);
         Entity entity = context.entity();
-        if (context.executionMode()
-                == MovementExecutionMode.PHYSICS_VELOCITY) {
+        if (context.executionMode() == MovementExecutionMode.PHYSICS_VELOCITY) {
             double scale = MovementContext.VELOCITY_PER_BLOCK_PER_TICK;
-            entity.setVelocity(new Vec(movement.x() * scale,
-                    velocity.y() < 0 ? 0 : velocity.y(),
-                    movement.z() * scale));
+            entity.setVelocity(new Vec(
+                    movement.x() * scale, Math.max(0, velocity.y()), movement.z() * scale));
         } else {
-            entity.refreshPosition(CollisionUtils.handlePhysics(
-                    entity, movement).newPosition());
+            entity.refreshPosition(CollisionUtils.handlePhysics(entity, movement).newPosition());
         }
         return false;
-    }
-
-    private static int alignmentTickLimit(
-            MovementContext context, double distance) {
-        return Math.min(ALIGNMENT_TICK_LIMIT, ALIGNMENT_TICK_SLACK
-                + (int) Math.ceil(distance / context.movementPerTick()));
     }
 
     /**
@@ -135,15 +118,12 @@ public final class PlatformJumpMovementExecutor implements MovementExecutor {
         context.requestRecompute();
     }
 
-    private static boolean liveJumpArcClear(
-            MovementContext context, Point from, Point to,
-            PlatformJumpCapabilities jump) {
-        Entity entity = context.entity();
+    private static boolean liveJumpArcClear(Entity entity, Point from, Point to,
+                                            PlatformJumpCapabilities jump) {
         Instance instance = entity.getInstance();
-        if (instance == null) return false;
         // Read as the search read it, so an arc leaving the loaded area is
         // refused by both rather than throwing here.
-        return JumpArc.clear(LoadedBlocks.view(instance),
+        return instance != null && JumpArc.clear(LoadedBlocks.view(instance),
                 entity.getBoundingBox(), from, to, jump.apexClearance(), null);
     }
 }

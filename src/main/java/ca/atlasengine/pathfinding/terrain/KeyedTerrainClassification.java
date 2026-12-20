@@ -15,9 +15,7 @@ import net.minestom.server.instance.block.Block;
 record KeyedTerrainClassification(TerrainClassification delegate, Object key)
         implements TerrainClassification {
     KeyedTerrainClassification {
-        if (delegate == null || key == null) {
-            throw new IllegalArgumentException("keyed classification");
-        }
+        if (delegate == null || key == null) throw new IllegalArgumentException("keyed classification");
     }
 
     @Override

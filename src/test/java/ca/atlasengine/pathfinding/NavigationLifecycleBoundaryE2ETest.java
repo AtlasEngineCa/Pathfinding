@@ -2,6 +2,7 @@ package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.adaptive.SharedMeshOptions;
 import ca.atlasengine.pathfinding.adaptive.SharedMeshPursuit;
+import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
 import ca.atlasengine.pathfinding.event.RouteReplanEvent;
 import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -285,6 +286,54 @@ class NavigationLifecycleBoundaryE2ETest {
         } finally {
             actor.remove();
             target.remove();
+        }
+    }
+
+    /**
+     * Switching the mesh off cancels the searches it had in flight. A pursuit
+     * of a target that then stands still has nothing else to trigger a replan,
+     * so it must ask again itself rather than wait for the target to move.
+     */
+    @Test
+    void pursuitReplansAfterTheMeshCancelsItsSearchInFlight(Env env) {
+        PursuitHarness.SearchGate gate = new PursuitHarness.SearchGate();
+        Instance instance = PursuitHarness.loadedGatedFlatInstance(env, gate);
+        EntityCreature actor = spawn(instance, new Pos(0.5, 40, 0.5));
+        EntityCreature target = spawn(instance, new Pos(10.5, 40, 0.5));
+        try (NavigationSystem navigation = NavigationSystem.builder()
+                .parallelism(1).shedBackoffTicks(2)
+                .sharedMesh(SharedMeshOptions.ENABLED).build();
+             SharedMeshPursuit pursuit = navigation.sharedMesh().pursue(actor, target, 1, 0)) {
+            try {
+                navigation.sharedMesh().disable();
+                for (int tick = 1; tick <= 10 && pursuit.nodes().isEmpty(); tick++) {
+                    gate.land(navigation);
+                    pursuit.tick(1, tick);
+                }
+                assertFalse(pursuit.nodes().isEmpty(),
+                        "a cancelled search left a stationary pursuit without a route");
+                assertEquals(SharedMeshSource.UNSHARED_SEARCH, pursuit.source());
+            } finally {
+                gate.openPermanently();
+            }
+        } finally {
+            actor.remove();
+            target.remove();
+        }
+    }
+
+    @Test
+    void pursuitThatNeverPlannedStillReportsASource(Env env) {
+        Instance instance = preparedFlat(env);
+        EntityCreature actor = spawn(instance, new Pos(0.5, 40, 0.5));
+        Entity unspawned = new Entity(EntityType.ARMOR_STAND);
+        try (NavigationSystem navigation = NavigationSystem.builder()
+                .parallelism(1).sharedMesh(SharedMeshOptions.ENABLED).build();
+             SharedMeshPursuit pursuit = navigation.sharedMesh().pursue(actor, unspawned, 1, 0)) {
+            assertTrue(pursuit.closed(), "a target in no instance cannot be pursued");
+            assertEquals(SharedMeshSource.UNSHARED_SEARCH, pursuit.source());
+        } finally {
+            actor.remove();
         }
     }
 

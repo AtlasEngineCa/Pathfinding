@@ -98,26 +98,32 @@ class SpatialPathfinderTest {
         assertTrue(result.nodes().stream().allMatch(node -> node.blockX() < 2));
     }
 
+    /**
+     * Vanilla calls every waterlogged slab swimmable. The body is still held
+     * out by the half that is wood, so a slab is swimmable only where the
+     * swimmer's resting box clears it. Stairs are never water-pathfindable.
+     */
     @Test
-    void swimmerAcceptsWaterloggedSlabButRejectsWaterloggedStair() {
-        TestWorld slabWorld = waterBox(0, 4, 0, 0, 0, 0)
-                .set(2, 0, 0, Block.OAK_SLAB
-                        .withProperty("waterlogged", "true"));
-        TestWorld stairWorld = waterBox(0, 4, 0, 0, 0, 0)
-                .set(2, 0, 0, Block.OAK_STAIRS
-                        .withProperty("waterlogged", "true"));
+    void swimmerPassesAWaterloggedSlabOnlyWhereItsBodyClearsIt() {
+        Block bottomSlab = Block.OAK_SLAB.withProperty("waterlogged", "true");
+        Block topSlab = bottomSlab.withProperty("type", "top");
+        Block stair = Block.OAK_STAIRS.withProperty("waterlogged", "true");
+        BoundingBox flat = new BoundingBox(0.6, 0.4, 0.6);
 
-        PathResult slab = find(slabWorld, new Vec(0.5, 0.1, 0.5),
-                new Vec(4.5, 0.1, 0.5), waterProfile(false), SMALL, 12);
-        PathResult stair = find(stairWorld, new Vec(0.5, 0.1, 0.5),
-                new Vec(4.5, 0.1, 0.5), waterProfile(false), SMALL, 12);
+        PathResult under = swimPast(topSlab, flat);
+        assertTrue(under.found(), under::toString);
+        assertTrue(under.nodes().stream().anyMatch(node ->
+                node.graphX() == 2 && node.graphY() == 0 && node.graphZ() == 0), under::toString);
+        for (PathResult dammed : List.of(swimPast(bottomSlab, flat), swimPast(topSlab, SMALL),
+                swimPast(stair, flat))) {
+            assertFalse(dammed.found(), dammed::toString);
+            assertTrue(dammed.nodes().stream().allMatch(node -> node.graphX() < 2), dammed::toString);
+        }
+    }
 
-        assertTrue(slab.found(), slab::toString);
-        assertTrue(slab.nodes().stream().anyMatch(node ->
-                node.graphX() == 2 && node.graphY() == 0
-                        && node.graphZ() == 0));
-        assertFalse(stair.found(), stair::toString);
-        assertTrue(stair.nodes().stream().allMatch(node -> node.graphX() < 2));
+    private PathResult swimPast(Block obstacle, BoundingBox box) {
+        TestWorld channel = waterBox(0, 4, 0, 0, 0, 0).set(2, 0, 0, obstacle);
+        return find(channel, new Vec(0.5, 0.1, 0.5), new Vec(4.5, 0.1, 0.5), waterProfile(false), box, 12);
     }
 
     @Test

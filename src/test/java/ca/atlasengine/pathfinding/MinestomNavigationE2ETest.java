@@ -199,6 +199,13 @@ class MinestomNavigationE2ETest {
                 instance.setBlock(x, y, 1, Block.STONE);
             }
         }
+        // Closed at both ends: a search that runs out of budget is widened
+        // before the target is given up, and open ground would let it walk
+        // round the pits.
+        for (int y = 40; y <= 43; y++) {
+            instance.setBlock(-3, y, 0, Block.STONE);
+            instance.setBlock(9, y, 0, Block.STONE);
+        }
 
         try (AsyncEntityPathfindingService service =
                      new AsyncEntityPathfindingService(1, 8)) {
@@ -232,7 +239,9 @@ class MinestomNavigationE2ETest {
                     () -> "position=" + mob.getPosition()
                             + ", nodes=" + controller.nodes());
             assertTrue(stationary >= 12);
-            assertEquals(2, controller.nodes().getLast().graphX());
+            assertEquals(2, controller.nodes().getLast().graphX(),
+                    () -> "position=" + mob.getPosition() + ", nodes=" + controller.nodes()
+                            + ", stop=" + controller.routeStop());
             assertEquals(PathNode.Movement.JUMP,
                     controller.nodes().getLast().movement());
             assertEquals(1, mob.upwardLaunches);

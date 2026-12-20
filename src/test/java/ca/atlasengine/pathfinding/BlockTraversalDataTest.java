@@ -21,13 +21,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BlockTraversalDataTest {
 
     @Test
-    void allBlockStatesMatchMinecraft262() throws NoSuchAlgorithmException {
-        // Reference from Minecraft 26.2 WalkNodeEvaluator.getPathTypeFromState,
-        // BlockState.isPathfindable(LAND/WATER) and FluidState.is(FluidTags.WATER).
-        // Pair blocks by name and properties, then order by Minestom state ID.
+    void allBlockStatesMatchMinecraft264() throws NoSuchAlgorithmException {
+        // Reference from Minecraft 26.4 WalkNodeEvaluator.getPathTypeFromState with the
+        // vanilla data pack's tags bound, BlockState.isPathfindable(LAND/WATER) and
+        // FluidState.is(FluidTags.WATER). Blocks are paired by name and properties, then
+        // ordered by Minestom state ID. 26.4 names three path types differently:
+        // DROP_DOWN is TRAPDOOR here, STICKY is STICKY_HONEY and AVOID_IN_AIR is COCOA.
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         int states = Block.values().stream().mapToInt(block -> block.possibleStates().size()).sum();
-        assertEquals(32_366, states);
+        assertEquals(37_840, states);
         for (int id = 0; id < states; id++) {
             Block block = Block.fromStateId(id);
             String row = id + " " + TerrainClassifier.raw(block).name()
@@ -36,7 +38,7 @@ class BlockTraversalDataTest {
                     + " " + BlockTraversalData.hasWaterFluid(block) + "\n";
             digest.update(row.getBytes(StandardCharsets.UTF_8));
         }
-        assertEquals("9c32770dd47417a1c57190bcffe5c51e5fd18823b384bb363675f4d0276fd992",
+        assertEquals("459380c0b9a1d9e5f8bbbff820e363232b68be6cf4a720f57a00fa6808aff9a2",
                 HexFormat.of().formatHex(digest.digest()));
     }
 
@@ -71,7 +73,7 @@ class BlockTraversalDataTest {
                 Block.TWISTING_VINES, Block.TWISTING_VINES_PLANT,
                 Block.CAVE_VINES, Block.CAVE_VINES_PLANT)) {
             assertTrue(BlockTagIndex.contains("climbable", climbable),
-                    () -> climbable.key() + " is climbable in 26.2");
+                    () -> climbable.key() + " is climbable in 26.4");
         }
         assertFalse(BlockTagIndex.contains("climbable", Block.STONE));
         assertFalse(BlockTagIndex.contains("climbable", Block.OAK_FENCE));

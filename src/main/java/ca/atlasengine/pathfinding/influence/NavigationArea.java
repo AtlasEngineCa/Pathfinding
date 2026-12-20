@@ -2,7 +2,6 @@ package ca.atlasengine.pathfinding.influence;
 
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
-import net.minestom.server.coordinate.Vec;
 
 import static ca.atlasengine.pathfinding.internal.Points.finite;
 
@@ -24,8 +23,8 @@ public record NavigationArea(Point minimum, Point maximum, String name) {
                 || minimum.z() > maximum.z()) {
             throw new IllegalArgumentException("invalid navigation area");
         }
-        minimum = new Vec(minimum.x(), minimum.y(), minimum.z());
-        maximum = new Vec(maximum.x(), maximum.y(), maximum.z());
+        minimum = BlockCells.canonical(minimum);
+        maximum = BlockCells.canonical(maximum);
     }
 
     /**
@@ -33,8 +32,7 @@ public record NavigationArea(Point minimum, Point maximum, String name) {
      * any order. The cells are expanded to the continuous volume they occupy,
      * so a mob may stand in every cell named here.
      */
-    public static NavigationArea blocks(
-            Point firstBlock, Point lastBlock, String name) {
+    public static NavigationArea blocks(Point firstBlock, Point lastBlock, String name) {
         if (firstBlock == null || lastBlock == null) {
             throw new IllegalArgumentException("invalid navigation area");
         }

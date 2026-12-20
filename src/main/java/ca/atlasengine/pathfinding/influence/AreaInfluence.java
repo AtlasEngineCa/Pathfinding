@@ -24,17 +24,13 @@ import net.minestom.server.instance.block.Block;
  * influences describing the same region compare equal and mobs carrying them
  * may share a computed route.</p>
  */
-public record AreaInfluence(
-        Area area,
-        boolean forbidden,
-        double cost,
-        String name
-) implements NavigationInfluence {
+public record AreaInfluence(Area area, boolean forbidden, double cost, String name)
+        implements NavigationInfluence {
     public AreaInfluence {
-        if (area == null || name == null
-                || !Double.isFinite(cost) || cost < 0) {
+        if (area == null || name == null || !Double.isFinite(cost) || cost < 0) {
             throw new IllegalArgumentException("invalid area influence");
         }
+        cost = BlockCells.positiveZero(cost);
     }
 
     /** Forbids the area outright. */
@@ -48,11 +44,8 @@ public record AreaInfluence(
     }
 
     @Override
-    public InfluenceResult evaluate(
-            Block.Getter blocks, Point point, BoundingBox boundingBox) {
+    public InfluenceResult evaluate(Block.Getter blocks, Point point, BoundingBox boundingBox) {
         if (!area.contains(point)) return InfluenceResult.NONE;
-        return forbidden
-                ? InfluenceResult.forbidden(name)
-                : InfluenceResult.penalty(cost, name);
+        return forbidden ? InfluenceResult.forbidden(name) : InfluenceResult.penalty(cost, name);
     }
 }

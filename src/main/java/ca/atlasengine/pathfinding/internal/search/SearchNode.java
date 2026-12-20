@@ -34,6 +34,14 @@ final class SearchNode {
     SearchNode previous;
     int frontierSlot = -1;
     double floor = Double.NaN;
+    /**
+     * How far a shape lying in the cell itself, a carpet or a closed
+     * trapdoor, stands a body above {@link #floor}. Known once the cell is
+     * classified.
+     */
+    double rise;
+    /** Whether a block the body may share this cell with has a shape, known once the cell is classified. */
+    boolean shaped;
 
     SearchNode(int x, int y, int z) {
         this.x = x;

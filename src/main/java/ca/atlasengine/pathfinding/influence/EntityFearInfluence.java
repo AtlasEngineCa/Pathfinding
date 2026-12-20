@@ -31,12 +31,11 @@ public final class EntityFearInfluence implements NavigationInfluence {
     private final double forbiddenRadiusSquared;
     private final double maximumPenalty;
 
-    public EntityFearInfluence(List<EntitySnapshot> threats, double radius,
-                               double forbiddenRadius, double maximumPenalty) {
+    public EntityFearInfluence(
+            List<EntitySnapshot> threats, double radius, double forbiddenRadius, double maximumPenalty) {
         if (threats == null || threats.stream().anyMatch(Objects::isNull)
                 || !Double.isFinite(radius) || radius <= 0
-                || !Double.isFinite(forbiddenRadius) || forbiddenRadius < 0
-                || forbiddenRadius > radius
+                || !Double.isFinite(forbiddenRadius) || forbiddenRadius < 0 || forbiddenRadius > radius
                 || !Double.isFinite(maximumPenalty) || maximumPenalty < 0) {
             throw new IllegalArgumentException("invalid fear influence");
         }
@@ -59,9 +58,9 @@ public final class EntityFearInfluence implements NavigationInfluence {
         this.radius = radius;
         this.radiusSquared = radius * radius;
         this.invRadius = 1.0 / radius;
-        this.forbiddenRadius = forbiddenRadius;
+        this.forbiddenRadius = BlockCells.positiveZero(forbiddenRadius);
         this.forbiddenRadiusSquared = forbiddenRadius * forbiddenRadius;
-        this.maximumPenalty = maximumPenalty;
+        this.maximumPenalty = BlockCells.positiveZero(maximumPenalty);
     }
 
     @Override
@@ -86,8 +85,9 @@ public final class EntityFearInfluence implements NavigationInfluence {
                 total += maximumPenalty * fraction * fraction;
             }
         }
-        return total == 0 ? InfluenceResult.NONE
-                : InfluenceResult.penalty(total, "entity_fear");
+        if (total == 0) return InfluenceResult.NONE;
+        // Several huge penalties can sum past the largest double, which InfluenceResult refuses.
+        return InfluenceResult.penalty(Math.min(total, Double.MAX_VALUE), "entity_fear");
     }
 
     /**

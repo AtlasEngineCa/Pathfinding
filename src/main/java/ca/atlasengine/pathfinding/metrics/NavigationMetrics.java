@@ -3,6 +3,7 @@ package ca.atlasengine.pathfinding.metrics;
 import ca.atlasengine.pathfinding.NavigationState;
 import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
 
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -34,31 +35,6 @@ public final class NavigationMetrics {
         int queueCapacity();
     }
 
-    private static final QueueGauges UNBOUND = new QueueGauges() {
-        @Override
-        public int activeSearches() {
-            return 0;
-        }
-
-        @Override
-        public int queuedSearches() {
-            return 0;
-        }
-
-        @Override
-        public int parallelism() {
-            return 0;
-        }
-
-        @Override
-        public int queueCapacity() {
-            return 0;
-        }
-    };
-
-    private static final SharedMeshSource[] SOURCES =
-            SharedMeshSource.values();
-
     private final LongAdder submitted = new LongAdder();
     private final LongAdder completed = new LongAdder();
     private final LongAdder failed = new LongAdder();
@@ -72,23 +48,24 @@ public final class NavigationMetrics {
     private final LongAdder controllerTravelling = new LongAdder();
     private final LongAdder controllerUnreachable = new LongAdder();
     private final LongAdder stalePlans = new LongAdder();
-    private final LongAdder[] adaptiveSources = new LongAdder[SOURCES.length];
+    private final LongAdder[] adaptiveSources = adders(SharedMeshSource.values().length);
     private final Histogram latency = new Histogram();
     private final Histogram queueWait = new Histogram();
-    private volatile QueueGauges gauges = UNBOUND;
+    private volatile QueueGauges gauges;
 
-    public NavigationMetrics() {
-        for (int index = 0; index < adaptiveSources.length; index++) {
-            adaptiveSources[index] = new LongAdder();
-        }
+    private static LongAdder[] adders(int count) {
+        LongAdder[] adders = new LongAdder[count];
+        Arrays.setAll(adders, index -> new LongAdder());
+        return adders;
     }
 
     /**
-     * Publishes worker-pool gauges into {@link #snapshot()}. When several
-     * services share one recorder the most recent binding wins.
+     * Publishes worker-pool gauges into {@link #snapshot()}; {@code null}
+     * unbinds them. When several services share one recorder the most recent
+     * binding wins.
      */
     public void bindQueueGauges(QueueGauges bound) {
-        gauges = bound == null ? UNBOUND : bound;
+        gauges = bound;
     }
 
     public void searchSubmitted() {
@@ -169,8 +146,7 @@ public final class NavigationMetrics {
      * definition a navigation that had somewhere to go, so {@code STUCK}
      * counts as travelling whatever the caller passes.</p>
      */
-    public void controllerOutcome(
-            NavigationState outcome, boolean travelRequired) {
+    public void controllerOutcome(NavigationState outcome, boolean travelRequired) {
         if (outcome == null) return;
         switch (outcome) {
             case COMPLETED -> controllerCompleted.increment();
@@ -188,8 +164,9 @@ public final class NavigationMetrics {
 
     /** Reads one search latency percentile without sampling queue gauges or copying histograms. */
     public long searchLatencyPercentileMicros(double quantile) {
-        return LatencyDistribution.percentileMicros(quantile, completed.sum(), latency.maximumMicros.get(),
-                index -> latency.buckets[index].sum());
+        long bucketBound = LatencyDistribution.percentileMicros(quantile, completed.sum(),
+                Long.MAX_VALUE, index -> latency.buckets[index].sum());
+        return Math.min(bucketBound, latency.maximumMicros.get());
     }
 
     /**
@@ -204,8 +181,7 @@ public final class NavigationMetrics {
      * is the work genuinely in flight plus at most the handful of searches that
      * terminate while the snapshot is assembled. The three
      * {@link NavigationMetricsSnapshot.QueueState} fields read the executor's
-     * own lock; every other field
-     * is lock-free.</p>
+     * own lock; every other field is lock-free.</p>
      */
     public NavigationMetricsSnapshot snapshot() {
         LatencyDistribution latencySnapshot = latency.snapshot();
@@ -224,51 +200,43 @@ public final class NavigationMetrics {
                 latencySnapshot,
                 queueWaitSnapshot,
                 new NavigationMetricsSnapshot.AdaptiveSourceCounts(
-                        adaptiveSources[
-                                SharedMeshSource.INDIVIDUAL_SEARCH
-                                        .ordinal()].sum(),
-                        adaptiveSources[
-                                SharedMeshSource.SHARED_TARGET_FIELD
-                                        .ordinal()].sum(),
-                        adaptiveSources[SharedMeshSource
-                                .PARITY_CERTIFICATION_SEARCH.ordinal()].sum(),
-                        adaptiveSources[
-                                SharedMeshSource.UNTRACKED_FALLBACK
-                                        .ordinal()].sum(),
-                        adaptiveSources[
-                                SharedMeshSource.UNSHARED_SEARCH
-                                        .ordinal()].sum()),
+                        dispatched(SharedMeshSource.INDIVIDUAL_SEARCH),
+                        dispatched(SharedMeshSource.SHARED_TARGET_FIELD),
+                        dispatched(SharedMeshSource.PARITY_CERTIFICATION_SEARCH),
+                        dispatched(SharedMeshSource.UNTRACKED_FALLBACK),
+                        dispatched(SharedMeshSource.UNSHARED_SEARCH)),
                 new NavigationMetricsSnapshot.ControllerOutcomeCounts(
                         controllerCompleted.sum(), controllerStuck.sum(),
                         controllerFailed.sum(), controllerCancelled.sum(),
-                        controllerTravelling.sum(),
-                        controllerUnreachable.sum()),
+                        controllerTravelling.sum(), controllerUnreachable.sum()),
                 stalePlans.sum(),
-                new NavigationMetricsSnapshot.QueueState(
-                        bound.activeSearches(), bound.queuedSearches(),
-                        bound.queueCapacity(), bound.parallelism()));
+                bound == null
+                        ? new NavigationMetricsSnapshot.QueueState(0, 0, 0, 0)
+                        : new NavigationMetricsSnapshot.QueueState(
+                                bound.activeSearches(), bound.queuedSearches(),
+                                bound.queueCapacity(), bound.parallelism()));
+    }
+
+    private long dispatched(SharedMeshSource source) {
+        return adaptiveSources[source.ordinal()].sum();
     }
 
     private static final class Histogram {
-        private final LongAdder[] buckets =
-                new LongAdder[LatencyDistribution.BUCKETS];
+        private final LongAdder[] buckets = adders(LatencyDistribution.BUCKETS);
         private final LongAdder totalMicros = new LongAdder();
         private final AtomicLong maximumMicros = new AtomicLong();
 
-        Histogram() {
-            for (int index = 0; index < buckets.length; index++) {
-                buckets[index] = new LongAdder();
-            }
-        }
-
         void record(long nanos) {
             long micros = nanos <= 0 ? 0 : nanos / 1_000L;
-            buckets[LatencyDistribution.bucketOf(micros)].increment();
-            totalMicros.add(micros);
-            // Contended only while a new worst case is being established.
+            // The maximum is written before the sample is counted and read
+            // after the counts, so a percentile clamped by it is never below
+            // a sample its counts include. Contended only while a new worst
+            // case is being established.
             if (micros > maximumMicros.get()) {
                 maximumMicros.accumulateAndGet(micros, Math::max);
             }
+            buckets[LatencyDistribution.bucketOf(micros)].increment();
+            totalMicros.add(micros);
         }
 
         LatencyDistribution snapshot() {
@@ -276,8 +244,8 @@ public final class NavigationMetrics {
             for (int index = 0; index < buckets.length; index++) {
                 counts[index] = buckets[index].sum();
             }
-            return LatencyDistribution.of(
-                    counts, totalMicros.sum(), maximumMicros.get());
+            long total = totalMicros.sum();
+            return LatencyDistribution.of(counts, total, maximumMicros.get());
         }
     }
 }

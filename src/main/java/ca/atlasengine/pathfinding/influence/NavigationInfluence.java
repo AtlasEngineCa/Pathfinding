@@ -7,6 +7,7 @@ import net.minestom.server.instance.block.Block;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /**
  * A snapshot-safe dynamic navigation rule.
@@ -53,8 +54,7 @@ public interface NavigationInfluence {
      * A lambda cannot override {@link #equalityKey()}, so a factory building
      * one wraps it here with a record of everything it captured.
      */
-    static NavigationInfluence keyed(
-            NavigationInfluence influence, Object key) {
+    static NavigationInfluence keyed(NavigationInfluence influence, Object key) {
         return new KeyedInfluence(influence, key);
     }
 
@@ -69,18 +69,7 @@ public interface NavigationInfluence {
 
     /** Returns {@code influences} with each element replaced by its search-local view. */
     static List<NavigationInfluence> forSearch(List<NavigationInfluence> influences) {
-        if (influences.isEmpty()) return influences;
-        List<NavigationInfluence> scoped = null;
-        for (int i = 0, n = influences.size(); i < n; i++) {
-            NavigationInfluence original = influences.get(i);
-            NavigationInfluence local = original.forSearch();
-            if (local != original && scoped == null) {
-                scoped = new ArrayList<>(n);
-                for (int j = 0; j < i; j++) scoped.add(influences.get(j));
-            }
-            if (scoped != null) scoped.add(local);
-        }
-        return scoped == null ? influences : scoped;
+        return replacingEach(influences, NavigationInfluence::forSearch);
     }
 
     /**
@@ -89,22 +78,28 @@ public interface NavigationInfluence {
      * is returned untouched when no element declares one, so a list of
      * baselines or of bare lambdas compares exactly as it always has.
      */
-    static List<NavigationInfluence> byDeclaredEquality(
-            List<NavigationInfluence> influences) {
+    static List<NavigationInfluence> byDeclaredEquality(List<NavigationInfluence> influences) {
         if (influences == null) throw new IllegalArgumentException("influences");
-        List<NavigationInfluence> keyed = null;
-        for (int index = 0; index < influences.size(); index++) {
-            NavigationInfluence influence = influences.get(index);
+        List<NavigationInfluence> keyed = replacingEach(influences, influence -> {
             Object key = influence.equalityKey();
             boolean declared = key != null && key != influence;
-            if (declared && keyed == null) {
-                keyed = new ArrayList<>(influences.subList(0, index));
+            return declared ? new KeyedInfluence(influence, key) : influence;
+        });
+        return keyed == influences ? influences : List.copyOf(keyed);
+    }
+
+    /** {@code influences} itself unless {@code view} replaces at least one element. */
+    private static List<NavigationInfluence> replacingEach(
+            List<NavigationInfluence> influences, UnaryOperator<NavigationInfluence> view) {
+        List<NavigationInfluence> replaced = null;
+        for (int index = 0; index < influences.size(); index++) {
+            NavigationInfluence original = influences.get(index);
+            NavigationInfluence viewed = view.apply(original);
+            if (viewed != original && replaced == null) {
+                replaced = new ArrayList<>(influences.subList(0, index));
             }
-            if (keyed != null) {
-                keyed.add(declared
-                        ? new KeyedInfluence(influence, key) : influence);
-            }
+            if (replaced != null) replaced.add(viewed);
         }
-        return keyed == null ? influences : List.copyOf(keyed);
+        return replaced == null ? influences : replaced;
     }
 }

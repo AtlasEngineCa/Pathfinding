@@ -90,8 +90,7 @@ public record SharedMeshRequest(
         }
 
         public SharedMeshRequest build() {
-            return new SharedMeshRequest(actorKey, targetKey, worldRevision,
-                    currentTick, strategy, search);
+            return new SharedMeshRequest(actorKey, targetKey, worldRevision, currentTick, strategy, search);
         }
     }
 }

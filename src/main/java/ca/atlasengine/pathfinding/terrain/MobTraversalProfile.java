@@ -209,12 +209,8 @@ public final class MobTraversalProfile {
     private MobTraversalProfile(Builder builder) {
         this.name = builder.name;
         this.maluses = Collections.unmodifiableMap(new EnumMap<>(builder.maluses));
-        TerrainType[] types = TerrainType.values();
-        this.terrainCosts = new double[types.length];
-        for (TerrainType type : types) {
-            Double override = maluses.get(type);
-            terrainCosts[type.ordinal()] = override != null ? override : TerrainCosts.baseline(type);
-        }
+        this.terrainCosts = TerrainCosts.baselines();
+        maluses.forEach((type, malus) -> terrainCosts[type.ordinal()] = malus);
         this.canPassDoors = builder.canPassDoors;
         this.blockManipulation = builder.blockManipulation;
         this.canFloat = builder.canFloat;
@@ -225,8 +221,8 @@ public final class MobTraversalProfile {
         this.classification = byDeclaredEquality(builder.classification);
     }
 
-    private MobTraversalProfile(MobTraversalProfile source,
-                                TerrainClassification classification) {
+    /** {@code source} under another classification, sharing its immutable cost tables. */
+    private MobTraversalProfile(MobTraversalProfile source, TerrainClassification classification) {
         this.name = source.name;
         this.maluses = source.maluses;
         this.terrainCosts = source.terrainCosts;
@@ -240,11 +236,10 @@ public final class MobTraversalProfile {
         this.classification = classification;
     }
 
-    private static TerrainClassification byDeclaredEquality(
-            TerrainClassification classification) {
+    private static TerrainClassification byDeclaredEquality(TerrainClassification classification) {
         Object key = classification.equalityKey();
-        return key == null || key == classification ? classification
-                : new KeyedTerrainClassification(classification, key);
+        boolean declared = key != null && key != classification;
+        return declared ? new KeyedTerrainClassification(classification, key) : classification;
     }
 
     public String name() {
@@ -294,8 +289,8 @@ public final class MobTraversalProfile {
         if (!canPassDoors || !blockManipulation.enabled()) return blocks;
         return (x, y, z, condition) -> {
             Block block = blocks.getBlock(x, y, z, condition);
-            return block.air() ? block : BlockTraversalData.isClosedManipulable(
-                    block, blockManipulation) ? Block.AIR : block;
+            boolean opened = !block.air() && BlockTraversalData.isClosedManipulable(block, blockManipulation);
+            return opened ? Block.AIR : block;
         };
     }
 
@@ -310,17 +305,15 @@ public final class MobTraversalProfile {
      * <p>{@link ReachedCells} is the single definition of those cells, so
      * {@code BlockManipulator} writes exactly the states this reads.</p>
      */
-    public Block.Getter openedFootprintView(
-            Block.Getter blocks, Point waypoint, BoundingBox box) {
+    public Block.Getter openedFootprintView(Block.Getter blocks, Point waypoint, BoundingBox box) {
         if (blocks == null) throw new IllegalArgumentException("blocks");
         if (waypoint == null) throw new IllegalArgumentException("waypoint");
         if (!canPassDoors || !blockManipulation.enabled()) return blocks;
         ReachedCells cells = ReachedCells.at(waypoint, box);
         return (x, y, z, condition) -> {
             Block block = blocks.getBlock(x, y, z, condition);
-            return cells.contains(x, y, z)
-                    ? BlockTraversalData.afterOpening(block, blockManipulation)
-                    : block;
+            if (!cells.contains(x, y, z)) return block;
+            return BlockTraversalData.afterOpening(block, blockManipulation);
         };
     }
 
@@ -370,8 +363,7 @@ public final class MobTraversalProfile {
      */
     public MobTraversalProfile withMemoizedClassification() {
         if (classification == TerrainClassification.NONE) return this;
-        return new MobTraversalProfile(this,
-                new MemoizedTerrainClassification(classification));
+        return new MobTraversalProfile(this, new MemoizedTerrainClassification(classification));
     }
 
     /**
@@ -397,9 +389,8 @@ public final class MobTraversalProfile {
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, maluses, blockManipulation, canPassDoors,
-                canFloat, canWalkOverFences, currentlyOnRail,
-                prefersJumpToPreferredBlocks, standsOnLava, classification);
+        return Objects.hash(name, maluses, blockManipulation, canPassDoors, canFloat, canWalkOverFences,
+                currentlyOnRail, prefersJumpToPreferredBlocks, standsOnLava, classification);
     }
 
     public static Builder builder(String name) {
@@ -408,18 +399,15 @@ public final class MobTraversalProfile {
 
     public static final class Builder {
         private final String name;
-        private final EnumMap<TerrainType, Double> maluses =
-                new EnumMap<>(TerrainType.class);
+        private final EnumMap<TerrainType, Double> maluses = new EnumMap<>(TerrainType.class);
         private boolean canPassDoors = true;
-        private BlockManipulationCapabilities blockManipulation =
-                BlockManipulationCapabilities.DISABLED;
+        private BlockManipulationCapabilities blockManipulation = BlockManipulationCapabilities.DISABLED;
         private boolean canFloat;
         private boolean canWalkOverFences;
         private boolean currentlyOnRail;
         private boolean prefersJumpToPreferredBlocks;
         private boolean standsOnLava;
-        private TerrainClassification classification =
-                TerrainClassification.NONE;
+        private TerrainClassification classification = TerrainClassification.NONE;
 
         private Builder(String name) {
             if (name == null || name.isBlank()) throw new IllegalArgumentException("name");
@@ -433,8 +421,7 @@ public final class MobTraversalProfile {
             this.canFloat = profile.canFloat;
             this.canWalkOverFences = profile.canWalkOverFences;
             this.currentlyOnRail = profile.currentlyOnRail;
-            this.prefersJumpToPreferredBlocks =
-                    profile.prefersJumpToPreferredBlocks;
+            this.prefersJumpToPreferredBlocks = profile.prefersJumpToPreferredBlocks;
             this.standsOnLava = profile.standsOnLava;
             this.classification = profile.classification;
             return this;
@@ -444,7 +431,8 @@ public final class MobTraversalProfile {
             if (type == null || !Double.isFinite(value)) {
                 throw new IllegalArgumentException("invalid malus");
             }
-            maluses.put(type, value);
+            // Adding zero turns -0.0 into 0.0, which equals() would otherwise tell apart.
+            maluses.put(type, value + 0.0);
             return this;
         }
 
@@ -454,8 +442,7 @@ public final class MobTraversalProfile {
         }
 
         public Builder canOpenDoors(boolean value) {
-            this.blockManipulation = blockManipulation.withFamily(
-                    OpenableBlockFamily.DOOR, value);
+            this.blockManipulation = blockManipulation.withFamily(OpenableBlockFamily.DOOR, value);
             return this;
         }
 
@@ -463,12 +450,8 @@ public final class MobTraversalProfile {
          * Replaces every manipulable family at once. Applied before a later
          * {@link #canOpenDoors(boolean)}, which only refines the door family.
          */
-        public Builder blockManipulation(
-                BlockManipulationCapabilities capabilities) {
-            if (capabilities == null) {
-                throw new IllegalArgumentException(
-                        "block manipulation capabilities");
-            }
+        public Builder blockManipulation(BlockManipulationCapabilities capabilities) {
+            if (capabilities == null) throw new IllegalArgumentException("block manipulation capabilities");
             this.blockManipulation = capabilities;
             return this;
         }

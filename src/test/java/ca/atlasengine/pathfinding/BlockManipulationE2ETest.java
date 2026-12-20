@@ -204,7 +204,7 @@ class BlockManipulationE2ETest {
         sweep(instance, 4, BlockManipulationCapabilities.of(
                 OpenableBlockFamily.TRAPDOOR));
         sweep(instance, 8, BlockManipulationCapabilities.of(
-                OpenableBlockFamily.values()));
+                OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR, OpenableBlockFamily.FENCE_GATE));
 
         assertEquals("true", open(instance, 0, SURFACE, 0));
         assertEquals("false", open(instance, 1, SURFACE, 0));

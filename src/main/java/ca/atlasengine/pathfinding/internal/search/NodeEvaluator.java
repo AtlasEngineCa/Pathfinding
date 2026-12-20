@@ -10,6 +10,13 @@ import java.util.List;
  * the terrain classification, and the movement model of a single search.
  */
 abstract class NodeEvaluator {
+    private static final float[] UNIT_STEP_LENGTH = {0, 1, (float) Math.sqrt(2), (float) Math.sqrt(3)};
+
+    /** Length of a grid step from its squared length; single-cell steps skip the square root. */
+    static float stepLength(int squared) {
+        return squared <= 3 ? UNIT_STEP_LENGTH[squared] : (float) Math.sqrt(squared);
+    }
+
     static boolean startFitsBuildHeight(NavigationRequest request) {
         double y = request.start().y();
         return y + request.boundingBox().minY() >= request.entityState().minBuildHeight()
@@ -25,8 +32,7 @@ abstract class NodeEvaluator {
 
     abstract float edgeCost(SearchNode from, SearchNode to);
 
-    abstract boolean exceedsPathLength(
-            SearchNode start, SearchNode current, double maxPathLength);
+    abstract boolean exceedsPathLength(SearchNode start, SearchNode current, double maxPathLength);
 
     abstract PathNode waypoint(SearchNode node, PathNode previous);
 

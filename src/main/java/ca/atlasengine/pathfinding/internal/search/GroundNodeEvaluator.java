@@ -8,7 +8,6 @@ import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
@@ -22,16 +21,16 @@ import java.util.List;
 /**
  * Integer-grid evaluator for collision-aware ground movement.
  *
- * <p>This class owns the cell store and the neighbour scan: which directions
- * are tried, and which of the resulting candidates survive as edges. Each
- * further concern is a collaborator, because each answers a question that can
- * be asked — and tested — without the others:</p>
+ * <p>This class owns the cell store, the neighbour scan (which directions are
+ * tried, and which of the resulting candidates survive as edges) and the
+ * projection of settled cells onto follower waypoints. Each further concern is
+ * a collaborator, because each answers a question that can be asked — and
+ * tested — without the others:</p>
  *
  * <ul>
  *   <li>{@link StartCellResolver} — where a search begins.</li>
  *   <li>{@link ClearanceProbe} — whether a box fits, statically or swept.</li>
  *   <li>{@link GroundEdges} — which cell a step actually arrives in.</li>
- *   <li>{@link RouteAssembler} — the settled chain as follower waypoints.</li>
  *   <li>{@link ClimbSupport}, {@link PlatformJumpSupport} — opt-in edges.</li>
  * </ul>
  *
@@ -40,13 +39,15 @@ import java.util.List;
  * to a movement-control waypoint.</p>
  */
 class GroundNodeEvaluator extends NodeEvaluator {
-    private static final float SQRT_2 = (float) Math.sqrt(2.0);
-    private static final float SQRT_3 = (float) Math.sqrt(3.0);
-    private static final float[] UNIT_STEP_COST = {0.0F, 1.0F, SQRT_2, SQRT_3};
+    /** Height slack below which two waypoints count as level. */
+    private static final double LEVEL_EPSILON = 1.0e-7;
 
     static final Direction[] CARDINAL = {
-            new Direction(0, -1), new Direction(1, 0),
-            new Direction(0, 1), new Direction(-1, 0)
+            new Direction(0, -1), new Direction(1, 0), new Direction(0, 1), new Direction(-1, 0)
+    };
+    /** The corner between each cardinal and the next. */
+    private static final Direction[] DIAGONAL = {
+            new Direction(1, -1), new Direction(1, 1), new Direction(-1, 1), new Direction(-1, -1)
     };
 
     final Block.Getter blocks;
@@ -65,19 +66,16 @@ class GroundNodeEvaluator extends NodeEvaluator {
     final List<NavigationInfluence> influences;
     final EntityTraversalState entityState;
     final SearchControl control;
-    final int minY;
-    final int maxY;
+    final int minY, maxY;
+    final GroundEdges edges;
     private final int maxStepHeight;
 
     private final CoordinateNodeMap nodes;
     private final List<SearchNode> neighbors = new ArrayList<>(16);
-    private final SearchNode[] cardinalNeighbors =
-            new SearchNode[CARDINAL.length];
+    private final SearchNode[] sides = new SearchNode[CARDINAL.length];
 
     private final ClearanceProbe clearance;
     private final StartCellResolver startCells;
-    private final GroundEdges edges;
-    private final RouteAssembler routes;
     private final ClimbSupport climb;
     private final PlatformJumpSupport platformJump;
 
@@ -99,21 +97,16 @@ class GroundNodeEvaluator extends NodeEvaluator {
         this.minY = entityState.minBuildHeight();
         this.maxY = entityState.maxBuildHeight();
         this.maxStepHeight = (int) Math.ceil(Math.max(1, capabilities.maxStepHeight()));
-        double targetDistance = startPosition.distance(request.target());
         this.hazards = new GroundHazards(minY, maxY, startPosition.blockY());
         this.control = control;
-        int estimated = Math.max(256, (int) Math.min(4096.0, targetDistance * 4.0));
-        this.nodes = new CoordinateNodeMap(estimated);
+        double targetDistance = startPosition.distance(request.target());
+        this.nodes = new CoordinateNodeMap(Math.max(256, (int) Math.min(4096.0, targetDistance * 4.0)));
 
-        boolean opensBlocks = this.profile.canPassDoors()
-                && this.profile.blockManipulation().enabled();
-        this.clearance = new ClearanceProbe(this, opensBlocks);
+        this.clearance = new ClearanceProbe(this);
         this.startCells = new StartCellResolver(this);
         this.edges = new GroundEdges(this, clearance, capabilities);
         this.climb = new ClimbSupport(this, capabilities.climbables());
-        this.platformJump = new PlatformJumpSupport(
-                this, capabilities.platformJump());
-        this.routes = new RouteAssembler(this, climb);
+        this.platformJump = new PlatformJumpSupport(this, capabilities.platformJump());
     }
 
     boolean isAmphibious() {
@@ -123,10 +116,6 @@ class GroundNodeEvaluator extends NodeEvaluator {
     @Override
     SearchNode getStart() {
         return startCells.resolve();
-    }
-
-    static boolean isWater(Block block) {
-        return BlockTraversalData.hasWaterFluid(block);
     }
 
     @Override
@@ -141,31 +130,25 @@ class GroundNodeEvaluator extends NodeEvaluator {
     @Override
     float edgeCost(SearchNode from, SearchNode to) {
         int dx = to.x - from.x;
-        int dz = to.z - from.z;
-        if ((dx < -1 || dx > 1 || dz < -1 || dz > 1)
-                && capabilities.platformJump().enabled()) {
-            return platformJump.arcLength(dx, to.y - from.y, dz);
-        }
-        int horSq = dx * dx + dz * dz;
-        if (capabilities.horizontalEdgeCost()) {
-            return horSq <= 2 ? UNIT_STEP_COST[horSq] : (float) Math.sqrt(horSq);
-        }
         int dy = to.y - from.y;
-        if (dy == 0) {
-            return horSq <= 2 ? UNIT_STEP_COST[horSq] : (float) Math.sqrt(horSq);
+        int dz = to.z - from.z;
+        if ((Math.abs(dx) > 1 || Math.abs(dz) > 1) && capabilities.platformJump().enabled()) {
+            return platformJump.arcLength(dx, dy, dz);
         }
-        if (horSq == 0 && capabilities.climbables().enabled()) {
-            return (float) (Math.abs(dy)
-                    * capabilities.climbables().verticalCostMultiplier());
+        int horizontalSquared = dx * dx + dz * dz;
+        if (dy == 0 || capabilities.horizontalEdgeCost()) return stepLength(horizontalSquared);
+        if (horizontalSquared == 0 && capabilities.climbables().enabled()) {
+            return (float) (Math.abs(dy) * capabilities.climbables().verticalCostMultiplier());
         }
-        int distSq = horSq + dy * dy;
-        return distSq <= 3 ? UNIT_STEP_COST[distSq] : (float) Math.sqrt(distSq);
+        return stepLength(horizontalSquared + dy * dy);
     }
 
     @Override
-    boolean exceedsPathLength(
-            SearchNode start, SearchNode current, double maxPathLength) {
-        return distance(start, current) >= maxPathLength
+    boolean exceedsPathLength(SearchNode start, SearchNode current, double maxPathLength) {
+        double dx = start.x - current.x;
+        double dy = start.y - current.y;
+        double dz = start.z - current.z;
+        return Math.sqrt(dx * dx + dy * dy + dz * dz) >= maxPathLength
                 || current.routeLength >= maxPathLength;
     }
 
@@ -174,13 +157,12 @@ class GroundNodeEvaluator extends NodeEvaluator {
         lastExaminedNeighbors = capabilities.allowDiagonal() ? 8 : 4;
         expanding = current;
         expandingStepHeight = -1;
-        double floor = floorLevel(current);
+        // Where the body rests, which a carpet or a closed trapdoor puts above the floor.
+        double floor = floorLevel(current) + current.rise;
         boolean onClimbable = climb.onClimbable(current);
         neighbors.clear();
-        scanSides(current, floor, onClimbable, cardinalNeighbors, neighbors);
-        if (capabilities.allowDiagonal()) {
-            scanCorners(current, floor, cardinalNeighbors, neighbors);
-        }
+        scanSides(current, floor, onClimbable);
+        if (capabilities.allowDiagonal()) scanCorners(current, floor);
         addVerticalNeighbors(current, neighbors, floor);
         climb.addNeighbors(current, onClimbable, neighbors);
         platformJump.addNeighbors(current, neighbors);
@@ -191,37 +173,29 @@ class GroundNodeEvaluator extends NodeEvaluator {
      * How much upward reach the currently expanding node has, resolved lazily
      * only when a neighbor actually needs to step up. Honey holds a mob down,
      * and a blocked cell overhead leaves nowhere to rise into.
+     *
+     * <p>A fractional rise can occupy the block above the obstruction (for
+     * example a full block topped by a lower slab), so every cell the
+     * configured height can reach is probed; {@link GroundEdges} still rejects
+     * candidates whose measured collision floor exceeds the exact limit.</p>
      */
     int currentStepHeight() {
         if (expandingStepHeight < 0) {
-            if (expanding.type == TerrainType.STICKY_HONEY) {
-                expandingStepHeight = 0;
-            } else {
-                boolean headRoom = profile.malus(
-                        type(expanding.x, expanding.y + 1, expanding.z)) >= 0;
-                // A fractional rise can occupy the block above the obstruction (for
-                // example a full block topped by a lower slab). Probe every cell the
-                // configured height can reach; GroundEdges still rejects candidates
-                // whose measured collision floor exceeds the exact decimal limit.
-                expandingStepHeight = headRoom ? maxStepHeight : 0;
-            }
+            boolean canRise = expanding.type != TerrainType.STICKY_HONEY
+                    && profile.malus(type(expanding.x, expanding.y + 1, expanding.z)) >= 0;
+            expandingStepHeight = canRise ? maxStepHeight : 0;
         }
         return expandingStepHeight;
     }
 
-    private void scanSides(
-            SearchNode current, double floor, boolean onClimbable,
-            SearchNode[] sides, List<SearchNode> output) {
+    private void scanSides(SearchNode current, double floor, boolean onClimbable) {
         for (int index = 0; index < CARDINAL.length; index++) {
             Direction heading = CARDINAL[index];
-            SearchNode candidate = findAccepted(
-                    current.x + heading.x(), current.y,
-                    current.z + heading.z(), GroundEdges.LAZY_JUMP, floor,
-                    heading, current.type);
-            candidate = climb.adjustCardinal(
-                    candidate, current, heading, onClimbable);
+            SearchNode candidate = edges.resolve(current.x + heading.x(), current.y, current.z + heading.z(),
+                    GroundEdges.LAZY_JUMP, floor, heading, current.type);
+            candidate = climb.adjustCardinal(candidate, current, heading, onClimbable);
             sides[index] = candidate;
-            if (validCardinal(candidate, current)) output.add(candidate);
+            if (validCardinal(candidate, current)) neighbors.add(candidate);
         }
     }
 
@@ -229,82 +203,62 @@ class GroundNodeEvaluator extends NodeEvaluator {
      * Diagonals are gated on both adjoining cardinals, so a mob never clips a
      * corner it could not walk around in two moves.
      */
-    private void scanCorners(
-            SearchNode current, double floor, SearchNode[] sides,
-            List<SearchNode> output) {
+    private void scanCorners(SearchNode current, double floor) {
         for (int first = 0; first < sides.length; first++) {
             int second = (first + 1) % sides.length;
-            if (!validDiagonalCardinals(
-                    current, sides[first], sides[second])) continue;
+            if (!validDiagonalCardinals(current, sides[first], sides[second])) continue;
             Direction a = CARDINAL[first];
             Direction b = CARDINAL[second];
-            int dx = current.x + a.x() + b.x();
-            int dz = current.z + a.z() + b.z();
-            SearchNode existing = nodes.get(dx, current.y, dz);
-            if (existing != null && existing.settled && existing.malus >= 0
-                    && !existing.hardBlocked && existing.classifiedType != null
-                    && existing.type == existing.classifiedType
-                    && edges.standableSurface(existing.classifiedType)) {
-                continue;
-            }
-            SearchNode candidate = findAccepted(
-                    dx, current.y, dz, GroundEdges.LAZY_JUMP, floor,
-                    a, current.type);
-            if (validDiagonal(candidate)
+            int x = current.x + a.x() + b.x();
+            int z = current.z + a.z() + b.z();
+            SearchNode existing = nodes.get(x, current.y, z);
+            if (existing != null && edges.settledOnSurface(existing)) continue;
+            // The heading names the cell being left, which is where a jump needs its head room.
+            SearchNode candidate = edges.resolve(
+                    x, current.y, z, GroundEdges.LAZY_JUMP, floor, DIAGONAL[first], current.type);
+            if (validDiagonal(candidate) && clearance.cornerClear(current, candidate)
                     && !clearance.swungPanelBlocks(current, candidate, sides[first], sides[second])) {
-                output.add(candidate);
+                neighbors.add(candidate);
             }
         }
     }
 
     /** Overridden where a movement model adds vertical edges. */
-    void addVerticalNeighbors(SearchNode current, List<SearchNode> result,
-                              double floor) {
-    }
-
-    SearchNode findAccepted(int x, int y, int z, int jumpSize,
-                            double sourceFloor, Direction direction,
-                            TerrainType sourceType) {
-        return edges.resolve(
-                x, y, z, jumpSize, sourceFloor, direction, sourceType);
+    void addVerticalNeighbors(SearchNode current, List<SearchNode> result, double floor) {
     }
 
     boolean validCardinal(SearchNode node, SearchNode current) {
         return node != null && !node.settled && !node.hardBlocked
                 && (node.malus >= 0 || current.malus < 0)
-                && !clearance.swungPanelBlocks(current, node);
+                && !clearance.swungPanelBlocks(current, node, null, null);
     }
 
-    private boolean validDiagonalCardinals(SearchNode current,
-                                           SearchNode first, SearchNode second) {
+    private boolean validDiagonalCardinals(SearchNode current, SearchNode first, SearchNode second) {
         if (first == null || second == null || first.hardBlocked || second.hardBlocked
                 || first.y > current.y || second.y > current.y
                 || first.type == TerrainType.WALKABLE_DOOR
                 || second.type == TerrainType.WALKABLE_DOOR) return false;
-        if (Math.max(box.width(), box.depth()) > 1
-                && (first.malus > 0 || second.malus > 0)) {
-            return false;
-        }
-        return diagonalSide(current, first, second)
-                && diagonalSide(current, second, first);
+        if (Math.max(box.width(), box.depth()) > 1 && (first.malus > 0 || second.malus > 0)) return false;
+        return diagonalSide(current, first, second) && diagonalSide(current, second, first);
     }
 
     /**
      * A side is passable if it is below the current cell, enterable, or one of
      * a pair of fence posts a mob is slim enough to slip between.
      */
-    private boolean diagonalSide(SearchNode current, SearchNode side,
-                                 SearchNode other) {
+    private boolean diagonalSide(SearchNode current, SearchNode side, SearchNode other) {
         return side.y < current.y || side.malus >= 0
-                || (side.type == TerrainType.FENCE
-                && other.type == TerrainType.FENCE
+                || (side.type == TerrainType.FENCE && other.type == TerrainType.FENCE
                 && Math.max(box.width(), box.depth()) < 0.5);
     }
 
     private static boolean validDiagonal(SearchNode diagonal) {
         return diagonal != null && !diagonal.settled && !diagonal.hardBlocked
-                && diagonal.type != TerrainType.WALKABLE_DOOR
-                && diagonal.malus >= 0;
+                && diagonal.type != TerrainType.WALKABLE_DOOR && diagonal.malus >= 0;
+    }
+
+    private boolean outsideBuildHeight(SearchNode node) {
+        return node.y + box.minY() < minY || node.y + box.maxY() > maxY + 1.0;
     }
 
     /**
@@ -313,17 +267,10 @@ class GroundNodeEvaluator extends NodeEvaluator {
      * cell refused once is not re-evaluated by later expansions.
      */
     SearchNode accepted(SearchNode node) {
-        int x = node.x, y = node.y, z = node.z;
-        double lower = y + box.relativeStart().y();
-        double upper = y + box.relativeEnd().y();
-        boolean outside = lower < minY || upper > maxY + 1.0;
         // Only a partial support surface in the highest usable block needs an
         // exact collision-floor read. Ordinary nodes stay on the cheap path.
-        if (!outside && upper > maxY) {
-            double floor = floorLevel(node);
-            outside = floor + box.relativeEnd().y() > maxY + 1.0;
-        }
-        if (outside) {
+        if (outsideBuildHeight(node) || node.y + box.maxY() > maxY
+                && floorLevel(node) + box.maxY() > maxY + 1.0) {
             node.type = TerrainType.BLOCKED;
             node.hardBlocked = true;
             node.malus = -1;
@@ -343,8 +290,7 @@ class GroundNodeEvaluator extends NodeEvaluator {
     }
 
     private double groundInfluenceCost(SearchNode node, double malus) {
-        Point projected = new Vec(node.x + width * 0.5, floorLevel(node),
-                node.z + depth * 0.5);
+        Point projected = new Vec(node.x + width * 0.5, floorLevel(node), node.z + depth * 0.5);
         for (NavigationInfluence influence : influences) {
             InfluenceResult result = influence.evaluate(blocks, projected, box, control);
             if (result.blocked()) {
@@ -364,51 +310,28 @@ class GroundNodeEvaluator extends NodeEvaluator {
         return nodes.getOrCreate(x, y, z);
     }
 
-    /** Classification is immutable per cell, so it is cached on the node. */
     TerrainType type(int x, int y, int z) {
-        return type(node(x, y, z));
+        return type(node(x, y, z), null, null);
     }
 
     TerrainType type(SearchNode node) {
-        if (node.classifiedType == null) {
-            node.classifiedType = classifyNode(node, null, null);
-        }
+        return type(node, null, null);
+    }
+
+    /**
+     * Classification is immutable per cell, so it is cached on the node. The
+     * blocks are the cell's own and the one beneath it when the caller has
+     * already read them, or null.
+     */
+    TerrainType type(SearchNode node, Block bodyBlock, Block supportBelow) {
+        if (node.classifiedType == null) node.classifiedType = classify(node, bodyBlock, supportBelow);
         return node.classifiedType;
     }
 
-    TerrainType typeWithBlocks(SearchNode node, Block bodyBlock, Block supportBelow) {
-        if (node.classifiedType == null) {
-            node.classifiedType = classifyNode(node, bodyBlock, supportBelow);
-        }
-        return node.classifiedType;
-    }
-
-    TerrainType classifyNode(SearchNode node, Block bodyBlock, Block supportBelow) {
-        if (isAmphibious()) {
-            return classifyAmphibiousNode(node, bodyBlock, supportBelow);
-        }
-        if (node.y + box.relativeStart().y() < minY
-                || node.y + box.relativeEnd().y() > maxY + 1.0) {
-            return TerrainType.BLOCKED;
-        }
-        return GroundTerrain.classifyNode(
-                blocks, node, box, profile, false, control, hazards, bodyBlock, supportBelow);
-    }
-
-    TerrainType classifyAmphibiousNode(SearchNode node, Block bodyBlock, Block supportBelow) {
-        return classify(node.x, node.y, node.z);
-    }
-
-    TerrainType classify(int x, int y, int z) {
-        if (y + box.relativeStart().y() < minY
-                || y + box.relativeEnd().y() > maxY + 1.0) {
-            return TerrainType.BLOCKED;
-        }
-        return GroundTerrain.classify(blocks, x, y, z, box, profile, false, control, hazards);
-    }
-
-    TerrainType classifyAmphibious(int x, int y, int z) {
-        return GroundTerrain.classify(blocks, x, y, z, box, profile, true, control, hazards);
+    TerrainType classify(SearchNode node, Block bodyBlock, Block supportBelow) {
+        if (outsideBuildHeight(node)) return TerrainType.BLOCKED;
+        return GroundTerrain.classify(blocks, node.x, node.y, node.z, box, profile, false, control,
+                hazards, bodyBlock, supportBelow, node);
     }
 
     double floorLevel(int x, int y, int z) {
@@ -431,8 +354,7 @@ class GroundNodeEvaluator extends NodeEvaluator {
      */
     double waypointY(int x, int y, int z) {
         if (climb.anchoredAt(x, y, z)) return y;
-        Block below = blocks.getBlock(
-                x, y - 1, z, Block.Getter.Condition.TYPE);
+        Block below = blocks.getBlock(x, y - 1, z, Block.Getter.Condition.TYPE);
         if (below.air() && width == 1 && depth == 1) return y;
         double floor = floorLevel(x, y, z);
         return below.air() && floor == y - 1.0 ? y : floor;
@@ -442,15 +364,27 @@ class GroundNodeEvaluator extends NodeEvaluator {
         return control.interrupted();
     }
 
+    /** Projects a graph cell onto the collision floor and labels the move that entered it. */
     @Override
-    PathNode waypoint(SearchNode node, PathNode previous) {
-        return routes.waypoint(node, previous);
+    PathNode waypoint(SearchNode cell, PathNode previous) {
+        Point point = climb.waypoint(cell.x, cell.y, cell.z);
+        return new PathNode(point.x(), point.y(), point.z(), movement(cell, previous, point.y()),
+                cell.x, cell.y, cell.z);
     }
 
-    private static double distance(SearchNode a, SearchNode b) {
-        return Math.sqrt((double) (a.x - b.x) * (a.x - b.x)
-                + (double) (a.y - b.y) * (a.y - b.y)
-                + (double) (a.z - b.z) * (a.z - b.z));
+    private PathNode.Movement movement(SearchNode cell, PathNode previous, double floor) {
+        // Only a platform jump crosses more than one cell, and it stays a jump
+        // whatever stands in the cells it leaves or lands in.
+        if (previous != null
+                && (Math.abs(cell.x - previous.graphX()) > 1 || Math.abs(cell.z - previous.graphZ()) > 1)) {
+            return PathNode.Movement.JUMP;
+        }
+        if (climb.isClimbMove(cell)) return PathNode.Movement.CLIMB;
+        if (isAmphibious() && type(cell) == TerrainType.WATER) return PathNode.Movement.SWIM;
+        if (previous == null) return PathNode.Movement.WALK;
+        if (floor > previous.y() + LEVEL_EPSILON) return PathNode.Movement.STEP_UP;
+        if (floor < previous.y() - LEVEL_EPSILON) return PathNode.Movement.FALL;
+        return PathNode.Movement.WALK;
     }
 
     record Direction(int x, int z) {

@@ -8,6 +8,5 @@ import java.util.concurrent.CompletableFuture;
 /** Package-local admission seam used only by entity controllers. */
 @FunctionalInterface
 interface ControllerRequestSubmitter {
-    CompletableFuture<PathResult> submit(
-            Object key, NavigationRequest request, int priority);
+    CompletableFuture<PathResult> submit(Object key, NavigationRequest request, int priority);
 }

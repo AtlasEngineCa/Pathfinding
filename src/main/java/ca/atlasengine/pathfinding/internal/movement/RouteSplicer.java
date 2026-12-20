@@ -69,16 +69,14 @@ public final class RouteSplicer {
      * Returns {@code null} when the current route cannot carry a splice, in
      * which case the caller plans from the entity's own position.
      */
-    public Point arm(List<PathNode> route, int nodeIndex, Point position,
-                     Point target, double movementPerTick,
-                     int latencyTicks, int tick) {
+    public Point arm(List<PathNode> route, int nodeIndex, Point position, Point target,
+                     double movementPerTick, int latencyTicks, int tick) {
         disarm();
         if (route.isEmpty() || nodeIndex < 0 || nodeIndex >= route.size()
                 || position == null || target == null || latencyTicks <= 0) {
             return null;
         }
-        int index = firstNodeBeyond(
-                route, nodeIndex, position, latencyTicks * movementPerTick);
+        int index = firstNodeBeyond(route, nodeIndex, position, latencyTicks * movementPerTick);
         // The route is shorter than the entity will travel while the search
         // runs, so no node on it can carry the seam.
         if (index < 0) {
@@ -94,8 +92,7 @@ public final class RouteSplicer {
         armedIndex = index;
         armedNode = node;
         armedTick = tick;
-        deadlineTicks = Math.max(MINIMUM_DEADLINE_TICKS,
-                latencyTicks * DEADLINE_MULTIPLIER);
+        deadlineTicks = Math.max(MINIMUM_DEADLINE_TICKS, latencyTicks * DEADLINE_MULTIPLIER);
         armed++;
         return node.asVec();
     }
@@ -108,9 +105,7 @@ public final class RouteSplicer {
      * lie ahead. Splicing below that threshold would retain a stretch of route
      * to solve a problem the follower does not yet have.
      */
-    public static boolean worthSplicing(int latencyTicks,
-                                        double movementPerTick,
-                                        double startTolerance) {
+    public static boolean worthSplicing(int latencyTicks, double movementPerTick, double startTolerance) {
         return latencyTicks * movementPerTick > startTolerance;
     }
 
@@ -164,20 +159,16 @@ public final class RouteSplicer {
      * returns {@code null} when it must be adopted from the current position
      * instead. Either way the armed splice is spent.
      */
-    public Join join(List<PathNode> route, int nodeIndex,
-                     List<PathNode> landed, int tick) {
+    public Join join(List<PathNode> route, int nodeIndex, List<PathNode> landed, int tick) {
         if (armedRoute == null) return null;
         List<PathNode> expected = armedRoute;
         PathNode seam = armedNode;
         int index = armedIndex;
-        int deadline = deadlineTicks;
-        int armedAt = armedTick;
         disarm();
         // Reference identity is exact here: a follower replaces its whole
         // node list whenever it adopts, so an unchanged list is the very
         // route the splice was measured against.
-        if (route != expected || index >= route.size()
-                || !route.get(index).equals(seam)) {
+        if (route != expected || index >= route.size() || !route.get(index).equals(seam)) {
             superseded++;
             return null;
         }
@@ -185,7 +176,7 @@ public final class RouteSplicer {
             overrun++;
             return null;
         }
-        if (tick - armedAt > deadline) {
+        if (tick - armedTick > deadlineTicks) {
             expired++;
             return null;
         }
@@ -201,8 +192,7 @@ public final class RouteSplicer {
         // of the jump that reaches the cell would strand the entity at the
         // edge of the gap.
         int offset = Math.max(0, nodeIndex - 1);
-        List<PathNode> nodes =
-                new ArrayList<>(index - offset + landed.size());
+        List<PathNode> nodes = new ArrayList<>(index - offset + landed.size());
         nodes.addAll(route.subList(offset, index + 1));
         nodes.addAll(landed.subList(1, landed.size()));
         joined++;
@@ -210,8 +200,8 @@ public final class RouteSplicer {
     }
 
     public SpliceCounts counts() {
-        return new SpliceCounts(armed, joined, seamMismatch, overrun, expired,
-                superseded, shortRoute, divergent);
+        return new SpliceCounts(
+                armed, joined, seamMismatch, overrun, expired, superseded, shortRoute, divergent);
     }
 
     /**
@@ -250,8 +240,7 @@ public final class RouteSplicer {
      * of the distance to it, so splicing onto that route would graft a fresh
      * plan onto ground the entity should not be covering at all.
      */
-    private static boolean closesOnTarget(
-            Point position, Point splicePoint, Point target) {
+    private static boolean closesOnTarget(Point position, Point splicePoint, Point target) {
         double covered = position.distance(splicePoint);
         double closed = position.distance(target) - splicePoint.distance(target);
         return closed >= MINIMUM_PROGRESS_FRACTION * covered;

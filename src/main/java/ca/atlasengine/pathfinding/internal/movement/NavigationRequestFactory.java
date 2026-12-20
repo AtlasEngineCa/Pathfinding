@@ -2,6 +2,7 @@ package ca.atlasengine.pathfinding.internal.movement;
 
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.Footprint;
+import ca.atlasengine.pathfinding.internal.LoadedBlocks;
 import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
@@ -46,10 +47,9 @@ public final class NavigationRequestFactory {
                                    Point start, Point destination, BoundingBox box,
                                    List<NavigationInfluence> influences,
                                    double searchRangeMultiplier, boolean entityInWater) {
-        double searchRange = searchRange(entity, refreshBuiltinProfile)
-                * searchRangeMultiplier;
-        return NavigationRequest.builder(instance, start, Footprint.graphPosition(destination, box), box,
-                        snapshotRailState(profile, instance, start))
+        double searchRange = searchRange(entity, refreshBuiltinProfile) * searchRangeMultiplier;
+        return NavigationRequest.builder(instance, start, Footprint.graphPosition(destination, box),
+                        box, snapshotRailState(profile, instance, start))
                 .maxPathLength(searchRange)
                 .reachRange(reachRange)
                 .maxVisitedMultiplier(searchRangeMultiplier)
@@ -59,26 +59,24 @@ public final class NavigationRequestFactory {
                 .build();
     }
 
-    static RandomGenerator entityRandom(Entity entity) {
+    /** A generator seeded from the entity's identity, or null for no entity. */
+    public static RandomGenerator entityRandomOrNull(Entity entity) {
+        if (entity == null) return null;
         long seed = entity.getUuid().getMostSignificantBits()
                 ^ Long.rotateLeft(entity.getUuid().getLeastSignificantBits(), 29);
         return new SplittableRandom(seed);
     }
 
-    public static RandomGenerator entityRandomOrNull(Entity entity) {
-        return entity == null ? null : entityRandom(entity);
-    }
-
     private static NavigationProfile snapshotRailState(
             NavigationProfile profile, Instance instance, Point start) {
-        boolean onRail = BlockTraversalData.isRailAt(instance, start);
+        // A replan can start from a route node whose chunk has since unloaded.
+        boolean onRail = BlockTraversalData.isRailAt(LoadedBlocks.view(instance), start);
         MobTraversalProfile base = profile.mobProfile();
         if (base.currentlyOnRail() == onRail) return profile;
-        MobTraversalProfile snapshot = MobTraversalProfile.builder(base.name() + "_request")
+        return profile.withMobProfile(MobTraversalProfile.builder(base.name() + "_request")
                 .from(base)
                 .currentlyOnRail(onRail)
-                .build();
-        return profile.withMobProfile(snapshot);
+                .build());
     }
 
     /**
@@ -89,16 +87,14 @@ public final class NavigationRequestFactory {
         double followRange = entity instanceof LivingEntity living
                 ? living.getAttribute(Attribute.FOLLOW_RANGE).getValue()
                 : DEFAULT_SEARCH_RANGE;
-        return Math.max(followRange, builtinProfile
-                ? BuiltinNavigationProfiles.requiredPathLength(entity)
-                : DEFAULT_SEARCH_RANGE);
+        return Math.max(followRange,
+                builtinProfile ? BuiltinNavigationProfiles.requiredPathLength(entity) : DEFAULT_SEARCH_RANGE);
     }
 
     private EntityTraversalState snapshotEntityState(
             NavigationProfile profile, Instance instance, boolean entityInWater) {
         return new EntityTraversalState(
-                entity.isOnGround(), entityInWater,
-                profile.mobProfile().standableFluids(),
+                entity.isOnGround(), entityInWater, profile.mobProfile().standableFluids(),
                 instance.getCachedDimensionType().minY(),
                 instance.getCachedDimensionType().maxY() - 1,
                 startCandidates(profile));
@@ -108,7 +104,7 @@ public final class NavigationRequestFactory {
         if (profile.mode() != NavigationMode.FLYING) return List.of();
         BoundingBox box = entity.getBoundingBox();
         if (Footprint.meanExtent(box) >= SMALL_FLYER_EXTENT) return List.of();
-        return StartNodeSampler.sampleSmallEntity(entity.getPosition(), box,
-                startNodeRandom, SMALL_FLYER_START_SAMPLES);
+        return StartNodeSampler.sampleSmallEntity(
+                entity.getPosition(), box, startNodeRandom, SMALL_FLYER_START_SAMPLES);
     }
 }

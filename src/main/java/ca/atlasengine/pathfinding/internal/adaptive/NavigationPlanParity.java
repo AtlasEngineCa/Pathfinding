@@ -17,18 +17,15 @@ public final class NavigationPlanParity {
     private NavigationPlanParity() {
     }
 
-    public static boolean requestCompatible(
-            NavigationRequest request, NavigationPlan plan) {
-        return request != null && plan != null
-                && plan.usable()
+    public static boolean requestCompatible(NavigationRequest request, NavigationPlan plan) {
+        return request != null && plan != null && plan.usable()
                 && request.boundingBox().equals(plan.boundingBox())
                 && request.profile().equals(plan.profile())
                 && samePoint(request.start(), plan.start())
                 && samePoint(request.target(), plan.target());
     }
 
-    public static boolean semanticallyEquivalent(
-            NavigationPlan individual, NavigationPlan shared) {
+    public static boolean semanticallyEquivalent(NavigationPlan individual, NavigationPlan shared) {
         return individual != null && shared != null
                 && individual.status() == shared.status()
                 && individual.stop() == shared.stop()
@@ -39,21 +36,10 @@ public final class NavigationPlanParity {
                 && individual.nodes().equals(shared.nodes());
     }
 
-    public static void requireSemanticParity(
-            NavigationPlan individual, NavigationPlan shared) {
-        if (!semanticallyEquivalent(individual, shared)) {
-            throw new IllegalArgumentException(
-                    "shared plan is not semantically identical to its "
-                            + "individual pathfinding certificate");
-        }
-    }
-
-    static boolean samePoint(Point first, Point second) {
-        return Double.doubleToLongBits(first.x())
-                == Double.doubleToLongBits(second.x())
-                && Double.doubleToLongBits(first.y())
-                == Double.doubleToLongBits(second.y())
-                && Double.doubleToLongBits(first.z())
-                == Double.doubleToLongBits(second.z());
+    /** Bitwise, so a start that merely compares equal (-0.0 and 0.0) is still a different source. */
+    private static boolean samePoint(Point first, Point second) {
+        return Double.doubleToLongBits(first.x()) == Double.doubleToLongBits(second.x())
+                && Double.doubleToLongBits(first.y()) == Double.doubleToLongBits(second.y())
+                && Double.doubleToLongBits(first.z()) == Double.doubleToLongBits(second.z());
     }
 }

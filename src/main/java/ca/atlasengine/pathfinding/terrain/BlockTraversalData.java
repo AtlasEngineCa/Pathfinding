@@ -45,26 +45,27 @@ public final class BlockTraversalData {
             "player_head", "player_wall_head", "creeper_head", "creeper_wall_head",
             "dragon_head", "dragon_wall_head", "piglin_head", "piglin_wall_head"
     );
-    private static final String[] IMPASSABLE_TAGS = {
-            "stairs", "fences", "walls", "speleothems", "beds", "anvil", "campfires", "candle_cakes",
-            "cauldrons", "flower_pots", "wall_hanging_signs", "bars",
-            "lightning_rods", "lanterns", "copper_chests", "chains"
-    };
-    private static final BitSet TRAPDOORS = tag("trapdoors");
-    private static final BitSet DOORS = tag("doors");
-    private static final BitSet RAILS = tag("rails");
-    private static final BitSet LEAVES = tag("leaves");
-    private static final BitSet FENCES = tag("fences");
-    private static final BitSet WALLS = tag("walls");
-    private static final BitSet FENCE_GATES = tag("fence_gates");
-    private static final BitSet SPELEOTHEMS = tag("speleothems");
-    private static final BitSet CLIMBABLE = tag("climbable");
-    private static final BitSet FIRE = tag("fire");
-    private static final BitSet CAMPFIRES = tag("campfires");
+    private static final BitSet TRAPDOORS = tags("trapdoors");
+    private static final BitSet DOORS = tags("doors");
+    private static final BitSet RAILS = tags("rails");
+    private static final BitSet LEAVES = tags("leaves");
+    private static final BitSet FENCES_AND_WALLS = tags("fences", "walls");
+    private static final BitSet FENCE_GATES = tags("fence_gates");
+    private static final BitSet SPELEOTHEMS = tags("speleothems");
+    private static final BitSet CLIMBABLE = tags("climbable");
+    private static final BitSet FIRE = tags("fire");
+    private static final BitSet CAMPFIRES = tags("campfires");
     private static final BitSet WATER_FILLED = ids(Set.of(
             "water", "bubble_column", "kelp", "kelp_plant", "seagrass", "tall_seagrass"));
-    private static final BitSet IMPASSABLE = barriers();
-    private static final BitSet LAND_ONLY_BARRIERS = tag("slabs");
+    private static final BitSet IMPASSABLE = tags(
+            "stairs", "fences", "walls", "speleothems", "beds", "anvil", "campfires", "candle_cakes",
+            "cauldrons", "flower_pots", "wall_hanging_signs", "bars",
+            "lightning_rods", "lanterns", "copper_chests", "chains");
+    private static final BitSet LAND_ONLY_BARRIERS = tags("slabs", "wooden_shelves", "copper_golem_statues");
+
+    static {
+        IMPASSABLE.or(ids(IMPASSABLE_IDS));
+    }
 
     private static final byte FLAG_COMPUTED = 1;
     private static final byte FLAG_HAS_WATER_FLUID = 1 << 1;
@@ -72,19 +73,7 @@ public final class BlockTraversalData {
     private static final byte FLAG_LAND_PATHFINDABLE = 1 << 3;
     private static final byte FLAG_OPEN = 1 << 4;
     private static final byte[] STATE_FLAGS = new byte[Block.statesCount()];
-    private static final VarHandle BYTE_ARRAY =
-            MethodHandles.arrayElementVarHandle(byte[].class);
-
-    static {
-        LAND_ONLY_BARRIERS.or(tag("wooden_shelves"));
-        LAND_ONLY_BARRIERS.or(tag("copper_golem_statues"));
-    }
-
-    private static BitSet barriers() {
-        BitSet bits = ids(IMPASSABLE_IDS);
-        for (String name : IMPASSABLE_TAGS) bits.or(tag(name));
-        return bits;
-    }
+    private static final VarHandle BYTE_ARRAY = MethodHandles.arrayElementVarHandle(byte[].class);
 
     private BlockTraversalData() {
     }
@@ -121,17 +110,23 @@ public final class BlockTraversalData {
     }
 
     public static boolean isOpen(Block block) {
-        if (block.air()) return false;
-        return (stateFlags(block) & FLAG_OPEN) != 0;
+        return !block.air() && (stateFlags(block) & FLAG_OPEN) != 0;
     }
 
     /**
-     * The family a hand could toggle, or {@code null} for everything else.
-     * Fence gates have no block set type and are always hand-openable.
+     * The family a block's {@code open} state belongs to, or {@code null} for
+     * everything without one. Fence gates have no block set type and are
+     * always hand-openable; the iron door and trapdoor are families of their
+     * own because a hand cannot open them.
      */
     public static OpenableBlockFamily openableFamily(Block block) {
-        if (isHandOpenableDoor(block)) return OpenableBlockFamily.DOOR;
-        if (isHandOpenableTrapdoor(block)) return OpenableBlockFamily.TRAPDOOR;
+        if (isDoor(block)) {
+            return block.compare(Block.IRON_DOOR) ? OpenableBlockFamily.IRON_DOOR : OpenableBlockFamily.DOOR;
+        }
+        if (isTrapdoor(block)) {
+            return block.compare(Block.IRON_TRAPDOOR) ? OpenableBlockFamily.IRON_TRAPDOOR
+                    : OpenableBlockFamily.TRAPDOOR;
+        }
         if (isFenceGate(block)) return OpenableBlockFamily.FENCE_GATE;
         return null;
     }
@@ -142,12 +137,8 @@ public final class BlockTraversalData {
      * has been. Returns the block itself for every other family, so callers
      * that ignore the distinction keep reading the world.
      */
-    public static Block afterOpening(
-            Block block, BlockManipulationCapabilities capabilities) {
-        if (!capabilities.manipulates(openableFamily(block))
-                || isOpen(block)) {
-            return block;
-        }
+    public static Block afterOpening(Block block, BlockManipulationCapabilities capabilities) {
+        if (!capabilities.manipulates(openableFamily(block)) || isOpen(block)) return block;
         return block.withProperty("open", "true");
     }
 
@@ -166,17 +157,12 @@ public final class BlockTraversalData {
             Block block, BlockManipulationCapabilities capabilities,
             Point relativePosition, BoundingBox box) {
         if (!capabilities.manipulates(openableFamily(block))) return false;
-        return afterOpening(block, capabilities).collisionShape()
-                .intersectBox(relativePosition, box);
+        return afterOpening(block, capabilities).collisionShape().intersectBox(relativePosition, box);
     }
 
     /** Extends {@link #isClosedHandOpenableDoor} to the opt-in families. */
-    public static boolean isClosedManipulable(
-            Block block, BlockManipulationCapabilities capabilities) {
-        OpenableBlockFamily family = openableFamily(block);
-        if (!capabilities.manipulates(family)) return false;
-        return family == OpenableBlockFamily.DOOR
-                ? isClosedHandOpenableDoor(block) : !isOpen(block);
+    public static boolean isClosedManipulable(Block block, BlockManipulationCapabilities capabilities) {
+        return capabilities.manipulates(openableFamily(block)) && !isOpen(block);
     }
 
     public static boolean isRail(Block block) {
@@ -186,8 +172,7 @@ public final class BlockTraversalData {
     /** Whether an entity standing at {@code position} is on a rail. */
     public static boolean isRailAt(Block.Getter blocks, Point position) {
         return isRail(blocks.getBlock(position, Block.Getter.Condition.TYPE))
-                || isRail(blocks.getBlock(position.add(0, -1, 0),
-                        Block.Getter.Condition.TYPE));
+                || isRail(blocks.getBlock(position.add(0, -1, 0), Block.Getter.Condition.TYPE));
     }
 
     public static boolean isLeaves(Block block) {
@@ -195,7 +180,7 @@ public final class BlockTraversalData {
     }
 
     public static boolean isFence(Block block) {
-        return contains(FENCES, block) || contains(WALLS, block);
+        return contains(FENCES_AND_WALLS, block);
     }
 
     public static boolean isFenceGate(Block block) {
@@ -215,22 +200,18 @@ public final class BlockTraversalData {
      * LivingEntity also treats an aligned open trapdoor immediately above a
      * ladder as climbable, although the trapdoor itself is not in the tag.
      */
-    public static boolean isClimbableAt(
-            Block.Getter blocks, int x, int y, int z) {
+    public static boolean isClimbableAt(Block.Getter blocks, int x, int y, int z) {
         Block block = blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE);
         if (isClimbable(block)) return true;
         if (!isTrapdoor(block) || !isOpen(block)) return false;
-        Block below = blocks.getBlock(
-                x, y - 1, z, Block.Getter.Condition.TYPE);
-        return below.compare(Block.LADDER)
-                && below.getProperty("facing") != null
-                && below.getProperty("facing").equals(
-                block.getProperty("facing"));
+        Block below = blocks.getBlock(x, y - 1, z, Block.Getter.Condition.TYPE);
+        if (!below.compare(Block.LADDER)) return false;
+        String facing = below.getProperty("facing");
+        return facing != null && facing.equals(block.getProperty("facing"));
     }
 
     public static boolean isLandPathfindable(Block block) {
-        if (block.air()) return true;
-        return (stateFlags(block) & FLAG_LAND_PATHFINDABLE) != 0;
+        return block.air() || (stateFlags(block) & FLAG_LAND_PATHFINDABLE) != 0;
     }
 
     private static boolean computeLandPathfindable(Block block, boolean open) {
@@ -255,43 +236,48 @@ public final class BlockTraversalData {
                 || block.compare(Block.LAVA_CAULDRON)) {
             return true;
         }
-        return contains(CAMPFIRES, block)
-                && Boolean.parseBoolean(property(block, "lit", "true"));
+        return contains(CAMPFIRES, block) && Boolean.parseBoolean(property(block, "lit", "true"));
     }
 
     public static boolean hasWaterFluid(Block block) {
-        if (block.air()) return false;
-        return (stateFlags(block) & FLAG_HAS_WATER_FLUID) != 0;
+        return !block.air() && (stateFlags(block) & FLAG_HAS_WATER_FLUID) != 0;
     }
 
     /** Minecraft's WATER path computation predicate, also used to detect a breach above a cell. */
     public static boolean isWaterPathfindable(Block block) {
-        if (block.air()) return false;
-        return (stateFlags(block) & FLAG_WATER_PATHFINDABLE) != 0;
+        return !block.air() && (stateFlags(block) & FLAG_WATER_PATHFINDABLE) != 0;
     }
 
+    /**
+     * The per-state answers above, computed on first use. Racing threads
+     * compute the same byte, so an opaque read and write is all the
+     * coordination the cache needs.
+     */
     private static byte stateFlags(Block block) {
         int state = block.stateId();
         byte cached = (byte) BYTE_ARRAY.getOpaque(STATE_FLAGS, state);
         if ((cached & FLAG_COMPUTED) != 0) return cached;
         boolean open = Boolean.parseBoolean(property(block, "open", "false"));
-        boolean waterFluid = contains(WATER_FILLED, block)
-                || "true".equals(block.getProperty("waterlogged"));
+        boolean waterFluid = contains(WATER_FILLED, block) || "true".equals(block.getProperty("waterlogged"));
         boolean waterPathfindable = block.compare(Block.POWDER_SNOW)
                 || (waterFluid && !contains(IMPASSABLE, block));
-        boolean landPathfindable = computeLandPathfindable(block, open);
         int bits = FLAG_COMPUTED;
         if (waterFluid) bits |= FLAG_HAS_WATER_FLUID;
         if (waterPathfindable) bits |= FLAG_WATER_PATHFINDABLE;
-        if (landPathfindable) bits |= FLAG_LAND_PATHFINDABLE;
+        if (computeLandPathfindable(block, open)) bits |= FLAG_LAND_PATHFINDABLE;
         if (open) bits |= FLAG_OPEN;
         byte result = (byte) bits;
         BYTE_ARRAY.setOpaque(STATE_FLAGS, state, result);
         return result;
     }
 
-    private static BitSet tag(String name) {
-        return BlockTagIndex.membership(name);
+    /** The blocks carrying any of the named tags. */
+    private static BitSet tags(String... names) {
+        BitSet bits = new BitSet();
+        for (String name : names) {
+            bits.or(BlockTagIndex.membership(name));
+        }
+        return bits;
     }
 
     private static BitSet ids(Set<String> names) {
@@ -309,8 +295,7 @@ public final class BlockTraversalData {
         return tag.get(block.id());
     }
 
-    private static String property(
-            Block block, String name, String defaultValue) {
+    private static String property(Block block, String name, String defaultValue) {
         String value = block.getProperty(name);
         return value == null ? defaultValue : value;
     }

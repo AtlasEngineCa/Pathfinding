@@ -31,6 +31,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
 
 /**
  * Observes compatible requests and promotes repeated traffic to regional,
@@ -44,25 +45,21 @@ import java.util.concurrent.CompletableFuture;
 public final class SharedMeshCoordinator implements AutoCloseable {
     @FunctionalInterface
     public interface PlanSubmitter {
-        CompletableFuture<NavigationPlan> submit(
-                Object actorKey, NavigationRequest request);
+        CompletableFuture<NavigationPlan> submit(Object actorKey, NavigationRequest request);
     }
 
     private final PlanSubmitter submitter;
     private final SharedMeshPolicy config;
     private final NavigationMetrics metrics;
-    private final LinkedHashMap<RegionKey, Region> regions =
-            new LinkedHashMap<>(16, 0.75f, true);
+    private final Map<RegionKey, Region> regions = new HashMap<>();
     private final Map<Object, Membership> actors = new HashMap<>();
-    private final Map<Object, CompletableFuture<NavigationPlan>> pendingSearches =
-            new HashMap<>();
+    private final Map<Object, CompletableFuture<NavigationPlan>> pendingSearches = new HashMap<>();
     private long sequence;
     private boolean closed;
 
     /** Records dispatch decisions into a recorder shared with a service. */
     public SharedMeshCoordinator(
-            PlanSubmitter submitter, SharedMeshPolicy config,
-            NavigationMetrics metrics) {
+            PlanSubmitter submitter, SharedMeshPolicy config, NavigationMetrics metrics) {
         if (submitter == null || config == null || metrics == null) {
             throw new IllegalArgumentException("submitter, config and metrics");
         }
@@ -82,41 +79,40 @@ public final class SharedMeshCoordinator implements AutoCloseable {
      * entity; its current block position is tracked separately by the request.
      */
     public SharedMeshHandle request(
-            Object actorKey, Object targetKey, long worldRevision,
-            long currentTick, NavigationRequest request) {
-        if (actorKey == null || targetKey == null || request == null
-                || currentTick < 0) {
+            Object actorKey, Object targetKey, long worldRevision, long currentTick,
+            NavigationRequest request) {
+        if (actorKey == null || targetKey == null || request == null || currentTick < 0) {
             throw new IllegalArgumentException("invalid adaptive request");
         }
-
+        TargetNode target = new TargetNode(targetKey, TargetCell.of(request.target()));
+        SourceNode source = new SourceNode(
+                ExactPosition.of(request.start()), StartCompatibility.of(request.entityState()));
         final long membershipId;
-        final TargetNode targetNode = new TargetNode(
-                targetKey, TargetCell.of(request.target()));
-        final SourceNode sourceNode = new SourceNode(
-                ExactPosition.of(request.start()),
-                StartCompatibility.of(request.entityState()));
         final Dispatch dispatch;
 
         synchronized (this) {
-            ensureOpen();
-            removeActorInternal(actorKey);
-            Region selected = regionFor(
-                    RegionKey.of(request, config), worldRevision, currentTick);
-            if (selected == null || !admitsTarget(selected, targetNode)) {
+            if (closed) throw new IllegalStateException("coordinator is closed");
+            releaseActor(actorKey);
+            Region region = regionFor(RegionKey.of(request, config), worldRevision, currentTick);
+            if (region == null || !admitsTarget(region, target)) {
                 return untrackedFallback(actorKey, targetKey, request);
             }
-            membershipId = join(actorKey, selected, targetNode, currentTick);
-            dispatch = dispatch(actorKey, selected, worldRevision,
-                    sourceNode, targetNode, request, currentTick);
+            membershipId = join(actorKey, region, target, currentTick);
+            try {
+                dispatch = dispatch(actorKey, region, worldRevision, source, target, request, currentTick);
+            } catch (RuntimeException | Error failure) {
+                // The caller gets no handle to close, so release it here.
+                releaseActor(actorKey);
+                throw failure;
+            }
         }
 
-        return new SharedMeshHandle(
-                actorKey, targetKey, dispatch.source(), dispatch.future(),
+        return new SharedMeshHandle(actorKey, targetKey, dispatch.source(), dispatch.future(),
                 () -> closeMembership(actorKey, membershipId));
     }
 
-    private Region regionFor(
-            RegionKey regionKey, long worldRevision, long currentTick) {
+    /** The region of this key at this revision, or null when the region table is full. */
+    private Region regionFor(RegionKey regionKey, long worldRevision, long currentTick) {
         Region existing = regions.get(regionKey);
         if (existing == null) {
             if (regions.size() >= config.maximumRegions()) return null;
@@ -124,9 +120,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             regions.put(regionKey, created);
             return created;
         }
-        if (existing.worldRevision != worldRevision) {
-            existing.reset(worldRevision, currentTick);
-        }
+        if (existing.worldRevision != worldRevision) existing.reset(worldRevision, currentTick);
         return existing;
     }
 
@@ -136,14 +130,12 @@ public final class SharedMeshCoordinator implements AutoCloseable {
      * untracked A*. Occupied cells are never evicted, so the hard bound still
      * refuses a genuinely oversubscribed region.
      */
-    private boolean admitsTarget(Region region, TargetNode targetNode) {
-        if (region.targets.containsKey(targetNode)
-                || region.targets.size() < config.maximumTargetsPerRegion()) {
+    private boolean admitsTarget(Region region, TargetNode target) {
+        if (region.targets.containsKey(target) || region.targets.size() < config.maximumTargetsPerRegion()) {
             return true;
         }
         TargetNode evicted = null;
-        for (Map.Entry<TargetNode, TargetUsage> entry
-                : region.targets.entrySet()) {
+        for (Map.Entry<TargetNode, TargetUsage> entry : region.targets.entrySet()) {
             if (entry.getValue().members == 0) {
                 evicted = entry.getKey();
                 break;
@@ -154,102 +146,79 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         return true;
     }
 
-    private long join(
-            Object actorKey, Region region, TargetNode targetNode,
-            long currentTick) {
+    private long join(Object actorKey, Region region, TargetNode target, long currentTick) {
         region.lastRequestTick = currentTick;
         region.requestCount++;
-        TargetUsage usage = region.targets.computeIfAbsent(
-                targetNode, ignored -> new TargetUsage(currentTick));
+        region.activeMembers++;
+        TargetUsage usage = region.targets.computeIfAbsent(target, ignored -> new TargetUsage());
         usage.members++;
         usage.lastUsedTick = currentTick;
-        region.activeMembers++;
         long membershipId = ++sequence;
-        actors.put(actorKey, new Membership(
-                membershipId, region, targetNode));
+        actors.put(actorKey, new Membership(membershipId, region, target));
         return membershipId;
     }
 
     private Dispatch dispatch(
-            Object actorKey, Region region, long worldRevision,
-            SourceNode sourceNode, TargetNode targetNode,
+            Object actorKey, Region region, long worldRevision, SourceNode source, TargetNode target,
             NavigationRequest request, long currentTick) {
         // A region stores one plan per destination class, so re-anchor it on
         // this request's endpoints. Last line of defence: a published plan
         // only reaches a follower when it still matches the request that is
         // being answered, including the exact, never-merged source.
-        Optional<NavigationPlan> shared = region.sharedPlan(
-                        sourceNode, targetNode)
+        Optional<NavigationPlan> shared = region.sharedPlan(source, target)
                 .map(plan -> plan.withTarget(request.target()))
-                .filter(plan -> NavigationPlanParity.requestCompatible(
-                        request, plan));
+                .filter(plan -> NavigationPlanParity.requestCompatible(request, plan));
         if (shared.isPresent()) {
-            metrics.adaptiveDispatch(
-                    SharedMeshSource.SHARED_TARGET_FIELD);
+            metrics.adaptiveDispatch(SharedMeshSource.SHARED_TARGET_FIELD);
             return new Dispatch(
-                    SharedMeshSource.SHARED_TARGET_FIELD,
-                    CompletableFuture.completedFuture(shared.orElseThrow()));
+                    SharedMeshSource.SHARED_TARGET_FIELD, CompletableFuture.completedFuture(shared.get()));
         }
         // Read before submitting: an already-completed future runs acceptPlan
         // inline on this thread and may promote the region.
-        SharedMeshSource source = region.certifying()
+        SharedMeshSource origin = region.certifying()
                 ? SharedMeshSource.PARITY_CERTIFICATION_SEARCH
                 : SharedMeshSource.INDIVIDUAL_SEARCH;
-        metrics.adaptiveDispatch(source);
-        CompletableFuture<NavigationPlan> search =
-                submitter.submit(actorKey, request);
+        metrics.adaptiveDispatch(origin);
+        CompletableFuture<NavigationPlan> search = submitter.submit(actorKey, request);
         pendingSearches.put(actorKey, search);
         CompletableFuture<NavigationPlan> future = search.thenApply(plan -> {
-            acceptPlan(region, worldRevision, sourceNode,
-                    targetNode, request, plan, currentTick);
+            acceptPlan(region, worldRevision, source, target, request, plan, currentTick);
             return plan;
         });
-        search.whenComplete((ignored, failure) ->
-                clearPending(actorKey, search));
-        return new Dispatch(source, future);
+        search.whenComplete((ignored, failure) -> clearPending(actorKey, search));
+        return new Dispatch(origin, future);
     }
 
-    private record Dispatch(
-            SharedMeshSource source,
-            CompletableFuture<NavigationPlan> future) {
+    private record Dispatch(SharedMeshSource source, CompletableFuture<NavigationPlan> future) {
     }
 
     /** Applies idle target expiry, demotion hysteresis, and empty-region cleanup. */
     public synchronized void tick(long currentTick) {
         if (currentTick < 0) throw new IllegalArgumentException("currentTick");
         if (closed) return;
-        Iterator<Map.Entry<RegionKey, Region>> iterator =
-                regions.entrySet().iterator();
+        Iterator<Region> iterator = regions.values().iterator();
         while (iterator.hasNext()) {
-            Region region = iterator.next().getValue();
+            Region region = iterator.next();
             boolean graphChanged = expireIdleTargets(region, currentTick);
-            applyDemotionHysteresis(region, currentTick, graphChanged);
-            if (regionExpired(region, currentTick)) iterator.remove();
+            long idleTicks = currentTick - region.lastRequestTick;
+            if (region.certifying() && region.activeMembers < config.retentionRequests()
+                    && idleTicks >= config.targetIdleTicks()) {
+                region.demote();
+            } else if (graphChanged && region.certifying()) {
+                region.rebuild();
+            }
+            if (region.activeMembers == 0 && idleTicks >= config.regionIdleTicks()) iterator.remove();
         }
     }
 
     private boolean expireIdleTargets(Region region, long currentTick) {
         List<TargetNode> expired = new ArrayList<>();
         region.targets.forEach((target, usage) -> {
-            if (usage.members == 0
-                    && currentTick - usage.lastUsedTick
-                    >= config.targetIdleTicks()) expired.add(target);
+            if (usage.members == 0 && currentTick - usage.lastUsedTick >= config.targetIdleTicks()) {
+                expired.add(target);
+            }
         });
-        boolean graphChanged = false;
-        for (TargetNode target : expired) graphChanged |= region.forget(target);
-        return graphChanged;
-    }
-
-    private void applyDemotionHysteresis(
-            Region region, long currentTick, boolean graphChanged) {
-        if (region.certifying()
-                && region.activeMembers < config.retentionRequests()
-                && currentTick - region.lastRequestTick
-                >= config.targetIdleTicks()) {
-            region.demote();
-        } else if (graphChanged && region.certifying()) {
-            region.rebuild(config);
-        }
+        return region.forgetAll(expired);
     }
 
     /**
@@ -263,12 +232,11 @@ public final class SharedMeshCoordinator implements AutoCloseable {
      * such endpoint still describes the new graph exactly and is carried over
      * instead of being searched again.</p>
      */
-    private static RebuildResult computeRebuild(
-            RebuildSnapshot snapshot, SharedMeshPolicy config) {
+    private static RebuildResult computeRebuild(RebuildSnapshot snapshot) {
         Set<EdgeKey> edges = snapshot.edges().keySet();
-        if (!snapshot.promoted() || edges.isEmpty()) {
-            return new RebuildResult(Map.of(), Set.copyOf(edges), Map.of());
-        }
+        RebuildResult nothingShared = new RebuildResult(Map.of(), Set.copyOf(edges), Map.of());
+        if (!snapshot.promoted() || edges.isEmpty()) return nothingShared;
+
         Set<MeshNode> touched = new HashSet<>();
         for (EdgeKey edge : edges) {
             if (!snapshot.fieldEdges().contains(edge)) touched.add(edge.to);
@@ -276,13 +244,11 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         for (EdgeKey edge : snapshot.fieldEdges()) {
             if (!edges.contains(edge)) touched.add(edge.to);
         }
-        Map<TargetNode, SharedRouteMesh.TargetField<MeshNode>> fields =
-                new HashMap<>();
+        Map<TargetNode, SharedRouteMesh.TargetField<MeshNode>> fields = new HashMap<>();
         List<TargetNode> stale = new ArrayList<>();
         for (TargetNode target : snapshot.targets()) {
-            SharedRouteMesh.TargetField<MeshNode> previous =
-                    snapshot.fields().get(target);
-            if (previous != null && unaffected(previous, touched)) {
+            SharedRouteMesh.TargetField<MeshNode> previous = snapshot.fields().get(target);
+            if (previous != null && touched.stream().noneMatch(previous::canReach)) {
                 fields.put(target, previous);
             } else {
                 stale.add(target);
@@ -291,133 +257,88 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         if (!stale.isEmpty()) {
             SharedRouteMesh<MeshNode> mesh;
             try {
-                SharedRouteMesh.Builder<MeshNode> builder =
-                        SharedRouteMesh.builder(snapshot.worldRevision());
-                snapshot.edges().forEach((edge, plan) -> builder.route(
-                        edge.from, edge.to, plan, RouteLength.of(plan.nodes())));
+                SharedRouteMesh.Builder<MeshNode> builder = SharedRouteMesh.builder(snapshot.worldRevision());
+                snapshot.edges().forEach((edge, plan) ->
+                        builder.route(edge.from, edge.to, plan, RouteLength.of(plan.nodes())));
                 mesh = builder.build();
             } catch (IllegalArgumentException | IllegalStateException ignored) {
                 // The retained edges do not form a buildable mesh. Every
                 // request in this region keeps performing ordinary A*.
-                return new RebuildResult(Map.of(), Set.copyOf(edges), Map.of());
+                return nothingShared;
             }
-            int retainedTargets = fields.size();
             for (TargetNode target : stale) {
-                if (retainedTargets++ >= config.maximumTargetsPerRegion()) break;
                 try {
-                    fields.put(target,
-                            mesh.routesTo(target, snapshot.worldRevision()));
+                    fields.put(target, mesh.routesTo(target, snapshot.worldRevision()));
                 } catch (IllegalArgumentException ignored) {
                     // No validated edge reaches this target position yet.
                 }
             }
         }
+
         Map<ObservationKey, Published> published = new HashMap<>();
-        for (Map.Entry<ObservationKey, NavigationPlan> entry
-                : snapshot.certified().entrySet()) {
-            ObservationKey key = entry.getKey();
-            SharedRouteMesh.TargetField<MeshNode> field =
-                    fields.get(key.target);
-            if (field == null) continue;
+        snapshot.certified().forEach((key, certificate) -> {
+            SharedRouteMesh.TargetField<MeshNode> field = fields.get(key.target);
+            if (field == null) return;
             Published previous = snapshot.published().get(key);
-            if (previous != null && previous.certificate() == entry.getValue()
+            if (previous != null && previous.certificate() == certificate
                     && field == snapshot.fields().get(key.target)) {
                 published.put(key, previous);
-                continue;
+                return;
             }
             try {
-                // A charged cost belongs to one whole search: reaching a
-                // cell by another route can classify or price it
-                // differently. The composition proves the mesh reproduces
-                // the certified route; the certificate prices it.
+                // A charged cost belongs to one whole search: reaching a cell
+                // by another route can classify or price it differently. The
+                // composition proves the mesh reproduces the certified route;
+                // the certificate prices it.
                 field.routeFrom(key.source)
                         .map(SharedNavigationRoute::plan)
-                        .filter(plan -> NavigationPlanParity
-                                .semanticallyEquivalent(
-                                        entry.getValue(), plan))
-                        .map(plan -> plan.withNodeCosts(
-                                entry.getValue().nodeCosts()))
-                        .ifPresent(plan -> published.put(
-                                key, new Published(entry.getValue(), plan)));
+                        .filter(plan -> NavigationPlanParity.semanticallyEquivalent(certificate, plan))
+                        .map(plan -> plan.withNodeCosts(certificate.nodeCosts()))
+                        .ifPresent(plan -> published.put(key, new Published(certificate, plan)));
             } catch (IllegalStateException | IllegalArgumentException ignored) {
                 // A malformed or lossy composition is not published. Its
                 // next request automatically performs ordinary A*.
             }
-        }
-        return new RebuildResult(
-                Map.copyOf(fields), Set.copyOf(edges), Map.copyOf(published));
-    }
-
-    private static boolean unaffected(
-            SharedRouteMesh.TargetField<MeshNode> field,
-            Set<MeshNode> touched) {
-        for (MeshNode node : touched) {
-            if (field.canReach(node)) return false;
-        }
-        return true;
-    }
-
-    private boolean regionExpired(Region region, long currentTick) {
-        return region.activeMembers == 0
-                && currentTick - region.lastRequestTick
-                >= config.regionIdleTicks();
+        });
+        return new RebuildResult(Map.copyOf(fields), Set.copyOf(edges), Map.copyOf(published));
     }
 
     /** Removes one actor immediately; safe to call in addition to handle close. */
     public synchronized void removeActor(Object actorKey) {
-        if (actorKey != null) removeActorInternal(actorKey);
+        if (actorKey != null) releaseActor(actorKey);
     }
 
     /** Removes every membership and target field for a despawned target. */
     public synchronized void removeTarget(Object targetKey) {
         if (targetKey == null) return;
-        List<Object> removedActors = new ArrayList<>();
-        actors.forEach((actor, membership) -> {
-            if (membership.target.targetKey.equals(targetKey)) {
-                removedActors.add(actor);
-            }
-        });
-        removedActors.forEach(this::removeActorInternal);
+        releaseActorsIf(membership -> membership.target.targetKey.equals(targetKey));
         for (Region region : regions.values()) {
             List<TargetNode> dropped = region.targets.keySet().stream()
                     .filter(target -> target.targetKey.equals(targetKey))
                     .toList();
-            boolean changed = false;
-            for (TargetNode target : dropped) changed |= region.forget(target);
-            if (changed) region.rebuild(config);
+            if (region.forgetAll(dropped)) region.rebuild();
         }
     }
 
     /** Invalidates retained topology for one world after relevant block changes. */
-    public synchronized void invalidateWorld(
-            Block.Getter blocks, long newWorldRevision, long currentTick) {
+    public synchronized void invalidateWorld(Block.Getter blocks, long newWorldRevision, long currentTick) {
         if (blocks == null || currentTick < 0) {
             throw new IllegalArgumentException("blocks and tick");
         }
         for (Region region : regions.values()) {
-            if (region.key.world.value == blocks
-                    && region.worldRevision != newWorldRevision) {
+            if (region.key.world.value == blocks && region.worldRevision != newWorldRevision) {
                 region.reset(newWorldRevision, currentTick);
             }
         }
     }
 
     /** Drops one unloaded regional cell while leaving other cells untouched. */
-    public synchronized void unloadRegion(
-            Block.Getter blocks, int regionX, int regionY, int regionZ) {
+    public synchronized void unloadRegion(Block.Getter blocks, int regionX, int regionY, int regionZ) {
         if (blocks == null) throw new IllegalArgumentException("blocks");
-        List<Object> removedActors = new ArrayList<>();
-        actors.forEach((actor, membership) -> {
-            RegionKey key = membership.region.key;
-            if (key.world.value == blocks && key.regionX == regionX
-                    && key.regionY == regionY && key.regionZ == regionZ) {
-                removedActors.add(actor);
-            }
-        });
-        removedActors.forEach(this::removeActorInternal);
-        regions.keySet().removeIf(key -> key.world.value == blocks
-                && key.regionX == regionX && key.regionY == regionY
-                && key.regionZ == regionZ);
+        Predicate<RegionKey> unloaded = key -> key.world.value == blocks
+                && key.regionX == regionX && key.regionY == regionY && key.regionZ == regionZ;
+        releaseActorsIf(membership -> unloaded.test(membership.region.key));
+        regions.keySet().removeIf(unloaded);
     }
 
     public synchronized SharedMeshRetention stats() {
@@ -429,19 +350,14 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         int published = 0;
         for (Region region : regions.values()) {
             if (region.promoted) promoted++;
-            nodes += region.nodeCount();
+            nodes += region.graph.nodeCount();
             targets += region.targets.size();
             observed += region.observedPlans.size();
             certified += region.certifiedPlans.size();
             published += region.publishedPlans.size();
         }
         return new SharedMeshRetention(
-                regions.size(), promoted, actors.size(), targets, nodes,
-                observed, certified, published);
-    }
-
-    public SharedMeshPolicy config() {
-        return config;
+                regions.size(), promoted, actors.size(), targets, nodes, observed, certified, published);
     }
 
     @Override
@@ -451,8 +367,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         // Cancelling runs the search's own completion callback inline, which
         // is reentrant on this monitor and removes its own pending entry.
         // Drain first so that removal cannot mutate a live iteration.
-        List<CompletableFuture<NavigationPlan>> pending =
-                new ArrayList<>(pendingSearches.values());
+        List<CompletableFuture<NavigationPlan>> pending = new ArrayList<>(pendingSearches.values());
         pendingSearches.clear();
         pending.forEach(future -> future.cancel(true));
         actors.clear();
@@ -460,8 +375,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
     }
 
     private void acceptPlan(
-            Region region, long worldRevision,
-            SourceNode source, TargetNode target,
+            Region region, long worldRevision, SourceNode source, TargetNode target,
             NavigationRequest request, NavigationPlan plan, long requestTick) {
         RebuildSnapshot snapshot;
         synchronized (this) {
@@ -472,22 +386,14 @@ public final class SharedMeshCoordinator implements AutoCloseable {
                     || !NavigationPlanParity.requestCompatible(request, plan)) return;
             // Retain one canonical plan per destination class. Every request that
             // is answered from it is re-anchored on its own exact endpoints.
-            NavigationPlan retained = plan.withTarget(
-                    target.cell.representative());
+            NavigationPlan retained = plan.withTarget(target.cell.representative());
             region.lastRequestTick = Math.max(region.lastRequestTick, requestTick);
-            if (!region.certifying()) {
-                region.observe(source, target, retained, config);
-            }
-            if (!region.certifying()
-                    && region.requestCount >= config.promotionRequests()) {
-                region.promoting = true;
-                region.promoteObserved(config);
-            } else if (region.certifying()
-                    && region.canRetain(source,
-                    retained, target, config.maximumNodesPerRegion())) {
-                if (!region.certifyAndRetain(source, retained, target)) return;
+            if (region.certifying()) {
+                if (!region.certifyAndRetain(source, retained, target, config)) return;
             } else {
-                return;
+                region.observe(source, target, retained, config);
+                if (region.requestCount < config.promotionRequests()) return;
+                region.promoteObserved(config);
             }
             // One rebuild per region at a time. A change made while this one
             // runs is folded into its next pass rather than racing a second
@@ -502,11 +408,12 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         // promotion state, with no intervening topology change.
         try {
             while (snapshot != null) {
-                snapshot = publishRebuild(
-                        region, snapshot, computeRebuild(snapshot, config));
+                snapshot = publishRebuild(region, snapshot, computeRebuild(snapshot));
             }
         } catch (RuntimeException | Error failure) {
-            releaseRebuild(region);
+            synchronized (this) {
+                region.rebuilding = false;
+            }
             throw failure;
         }
     }
@@ -516,43 +423,38 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             Region region, RebuildSnapshot snapshot, RebuildResult result) {
         if (!closed && regions.containsValue(region)) {
             region.publish(snapshot, result);
-            if (region.topologyVersion != snapshot.version()) {
-                return region.snapshot();
-            }
+            if (region.topologyVersion != snapshot.version()) return region.snapshot();
         }
         region.rebuilding = false;
         return null;
     }
 
-    private synchronized void releaseRebuild(Region region) {
-        region.rebuilding = false;
-    }
-
-    private SharedMeshHandle untrackedFallback(
-            Object actorKey, Object targetKey, NavigationRequest request) {
-        metrics.adaptiveDispatch(
-                SharedMeshSource.UNTRACKED_FALLBACK);
-        CompletableFuture<NavigationPlan> future =
-                submitter.submit(actorKey, request);
+    private SharedMeshHandle untrackedFallback(Object actorKey, Object targetKey, NavigationRequest request) {
+        metrics.adaptiveDispatch(SharedMeshSource.UNTRACKED_FALLBACK);
+        CompletableFuture<NavigationPlan> future = submitter.submit(actorKey, request);
         return new SharedMeshHandle(
-                actorKey, targetKey,
-                SharedMeshSource.UNTRACKED_FALLBACK,
-                future, () -> future.cancel(true));
+                actorKey, targetKey, SharedMeshSource.UNTRACKED_FALLBACK, future, () -> future.cancel(true));
     }
 
     private synchronized void closeMembership(Object actorKey, long id) {
         Membership current = actors.get(actorKey);
-        if (current != null && current.id == id) removeActorInternal(actorKey);
+        if (current != null && current.id == id) releaseActor(actorKey);
     }
 
-    private synchronized void clearPending(
-            Object actorKey, CompletableFuture<NavigationPlan> future) {
+    private synchronized void clearPending(Object actorKey, CompletableFuture<NavigationPlan> future) {
         pendingSearches.remove(actorKey, future);
     }
 
-    private void removeActorInternal(Object actorKey) {
-        CompletableFuture<NavigationPlan> pending =
-                pendingSearches.remove(actorKey);
+    private void releaseActorsIf(Predicate<Membership> leaving) {
+        List<Object> released = new ArrayList<>();
+        actors.forEach((actor, membership) -> {
+            if (leaving.test(membership)) released.add(actor);
+        });
+        released.forEach(this::releaseActor);
+    }
+
+    private void releaseActor(Object actorKey) {
+        CompletableFuture<NavigationPlan> pending = pendingSearches.remove(actorKey);
         if (pending != null) pending.cancel(true);
         Membership membership = actors.remove(actorKey);
         if (membership == null) return;
@@ -561,16 +463,15 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         if (usage != null) usage.members--;
     }
 
-    private void ensureOpen() {
-        if (closed) throw new IllegalStateException("coordinator is closed");
-    }
-
     /**
-     * {@code retainedNodes} is the waypoint-mesh endpoint count. The three
-     * plan-map sizes are counted separately because a region retains routes
-     * in maps the mesh does not reach: {@code observedPlans} while a region
-     * is still gathering evidence, {@code certifiedPlans} once it has, and
-     * {@code publishedPlans} for the compositions a follower may replay.
+     * One regional cell of one compatibility class. Unsynchronized: it is only
+     * ever touched under the coordinator monitor.
+     *
+     * <p>The mesh endpoints live in {@link #graph}. The three plan maps are
+     * kept apart from it because a region retains routes the mesh does not
+     * reach: {@code observedPlans} while a region is still gathering evidence,
+     * {@code certifiedPlans} once it has, and {@code publishedPlans} for the
+     * compositions a follower may replay.</p>
      */
     private static final class Region {
         final RegionKey key;
@@ -578,12 +479,9 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         final Map<ObservationKey, NavigationPlan> observedPlans = new HashMap<>();
         final Map<ObservationKey, NavigationPlan> certifiedPlans = new HashMap<>();
         // Access ordered so eviction can start at the coldest destination.
-        final LinkedHashMap<TargetNode, TargetUsage> targets =
-                new LinkedHashMap<>(16, 0.75f, true);
-        final Map<TargetNode, SharedRouteMesh.TargetField<MeshNode>> fields =
-                new HashMap<>();
-        final Map<ObservationKey, Published> publishedPlans =
-                new HashMap<>();
+        final LinkedHashMap<TargetNode, TargetUsage> targets = new LinkedHashMap<>(16, 0.75f, true);
+        final Map<TargetNode, SharedRouteMesh.TargetField<MeshNode>> fields = new HashMap<>();
+        final Map<ObservationKey, Published> publishedPlans = new HashMap<>();
         Set<EdgeKey> fieldEdges = Set.of();
         long topologyVersion;
         long worldRevision;
@@ -634,23 +532,22 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             invalidate();
         }
 
-        Optional<NavigationPlan> sharedPlan(
-                SourceNode source, TargetNode target) {
+        Optional<NavigationPlan> sharedPlan(SourceNode source, TargetNode target) {
             if (!promoted) return Optional.empty();
             ObservationKey key = new ObservationKey(source, target);
             NavigationPlan certificate = certifiedPlans.get(key);
-            if (certificate == null) return Optional.empty();
             Published published = publishedPlans.get(key);
             // A composition answers a request only while it is still the one
             // proven identical to this key's live A* certificate, so a result
             // published from an older graph can never outlive its proof.
-            return published == null || published.certificate() != certificate
+            return certificate == null || published == null || published.certificate() != certificate
                     ? Optional.empty() : Optional.of(published.plan());
         }
 
-        void rebuild(SharedMeshPolicy config) {
+        /** Rebuilds in place, for callers that already hold the monitor. */
+        void rebuild() {
             RebuildSnapshot snapshot = snapshot();
-            publish(snapshot, computeRebuild(snapshot, config));
+            publish(snapshot, computeRebuild(snapshot));
         }
 
         RebuildSnapshot snapshot() {
@@ -679,15 +576,6 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             topologyVersion++;
         }
 
-        int nodeCount() {
-            return graph.nodeCount();
-        }
-
-        boolean canRetain(SourceNode source, NavigationPlan plan,
-                          TargetNode target, int maximumNodes) {
-            return graph.canRetain(source, plan, target, maximumNodes);
-        }
-
         /**
          * Retains one certified route and reports whether the region moved.
          * A repeat that adds no edge is dropped rather than installed:
@@ -696,49 +584,50 @@ public final class SharedMeshCoordinator implements AutoCloseable {
          * until the next rebuild landed.
          */
         boolean certifyAndRetain(
-                SourceNode source, NavigationPlan plan, TargetNode target) {
+                SourceNode source, NavigationPlan plan, TargetNode target, SharedMeshPolicy config) {
+            if (!graph.canRetain(source, plan, target, config.maximumNodesPerRegion())) return false;
             ObservationKey key = new ObservationKey(source, target);
             NavigationPlan held = certifiedPlans.get(key);
             boolean added = graph.retainPath(source, plan, target);
-            if (!added && held != null && repeats(held, plan)) return false;
+            // Neither the mesh nor a follower can tell such a repeat apart.
+            if (!added && held != null && NavigationPlanParity.semanticallyEquivalent(held, plan)
+                    && held.nodeCosts().equals(plan.nodeCosts())) return false;
             certifiedPlans.put(key, plan);
             invalidate();
             return true;
         }
 
-        /** Two certificates neither the mesh nor a follower can tell apart. */
-        private static boolean repeats(
-                NavigationPlan held, NavigationPlan plan) {
-            return NavigationPlanParity.semanticallyEquivalent(held, plan)
-                    && held.nodeCosts().equals(plan.nodeCosts());
-        }
-
-        void observe(
-                SourceNode source, TargetNode target, NavigationPlan plan,
-                SharedMeshPolicy config) {
+        void observe(SourceNode source, TargetNode target, NavigationPlan plan, SharedMeshPolicy config) {
             if (plan.nodes().size() > config.maximumNodesPerRegion()) return;
             ObservationKey key = new ObservationKey(source, target);
-            if (observedPlans.containsKey(key)
-                    || observedPlans.size() < config.promotionRequests()) {
+            if (observedPlans.containsKey(key) || observedPlans.size() < config.promotionRequests()) {
                 observedPlans.put(key, plan);
                 certifiedPlans.put(key, plan);
                 invalidate();
             }
         }
 
+        /** Decides promotion and moves the observed routes into the mesh. */
         void promoteObserved(SharedMeshPolicy config) {
-            for (Map.Entry<ObservationKey, NavigationPlan> entry
-                    : observedPlans.entrySet()) {
-                SourceNode source = entry.getKey().source;
-                TargetNode target = entry.getKey().target;
-                NavigationPlan plan = entry.getValue();
-                if (canRetain(source, plan, target,
-                        config.maximumNodesPerRegion())) {
-                    graph.retainPath(source, plan, target);
+            promoting = true;
+            observedPlans.forEach((key, plan) -> {
+                if (graph.canRetain(key.source, plan, key.target, config.maximumNodesPerRegion())) {
+                    graph.retainPath(key.source, plan, key.target);
+                } else {
+                    // Without its edges the mesh can never compose this
+                    // route, and a certificate that answers nothing would
+                    // otherwise outlive every promotion cycle of the region.
+                    certifiedPlans.remove(key);
                 }
-            }
+            });
             observedPlans.clear();
             invalidate();
+        }
+
+        boolean forgetAll(List<TargetNode> forgotten) {
+            boolean changed = false;
+            for (TargetNode target : forgotten) changed |= forget(target);
+            return changed;
         }
 
         /**
@@ -747,13 +636,11 @@ public final class SharedMeshCoordinator implements AutoCloseable {
          * is destination independent, so it survives a target that moved on.
          */
         boolean forget(TargetNode target) {
+            Predicate<ObservationKey> answersTarget = observation -> observation.target.equals(target);
             boolean changed = targets.remove(target) != null;
-            changed |= observedPlans.keySet().removeIf(
-                    observation -> observation.target.equals(target));
-            changed |= certifiedPlans.keySet().removeIf(
-                    observation -> observation.target.equals(target));
-            changed |= publishedPlans.keySet().removeIf(
-                    observation -> observation.target.equals(target));
+            changed |= observedPlans.keySet().removeIf(answersTarget);
+            changed |= certifiedPlans.keySet().removeIf(answersTarget);
+            changed |= publishedPlans.keySet().removeIf(answersTarget);
             changed |= fields.remove(target) != null;
             changed |= graph.removeEdgesInto(target);
             if (changed) invalidate();
@@ -762,8 +649,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
     }
 
     /** One composition and the individual A* certificate that proved it. */
-    private record Published(
-            NavigationPlan certificate, NavigationPlan plan) {
+    private record Published(NavigationPlan certificate, NavigationPlan plan) {
     }
 
     /**
@@ -804,8 +690,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             return endpoints.size();
         }
 
-        boolean canRetain(SourceNode source, NavigationPlan plan,
-                          TargetNode target, int maximumNodes) {
+        boolean canRetain(SourceNode source, NavigationPlan plan, TargetNode target, int maximumNodes) {
             // The terminal edge ends at the target key. Only the connector needs a
             // waypoint key when the plan consists of a single cell.
             int waypointCount = Math.max(1, plan.nodes().size() - 1);
@@ -817,23 +702,26 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             Set<WaypointNode> additions = new HashSet<>();
             for (int i = 0; i < waypointCount; i++) {
                 WaypointNode waypoint = new WaypointNode(plan.nodes().get(i));
-                if (!endpoints.contains(waypoint) && additions.add(waypoint) && additions.size() > remaining)
-                    return false;
+                boolean added = !endpoints.contains(waypoint) && additions.add(waypoint);
+                if (added && additions.size() > remaining) return false;
             }
             return true;
         }
 
+        /** Adds whichever edges of one route are not retained yet, and reports whether any was. */
         boolean retainPath(SourceNode source, NavigationPlan plan, TargetNode target) {
             List<PathNode> nodes = plan.nodes();
-            WaypointNode first = new WaypointNode(nodes.getFirst());
-            boolean added = retainEdge(source, first, plan, 0, 1);
-            if (nodes.size() == 1) return retainEdge(first, target, plan, 0, 1) || added;
-            for (int i = 1; i < nodes.size() - 1; i++) {
-                WaypointNode next = new WaypointNode(nodes.get(i));
-                added |= retainEdge(first, next, plan, i - 1, i + 1);
-                first = next;
+            int last = nodes.size() - 1;
+            WaypointNode from = new WaypointNode(nodes.getFirst());
+            boolean added = retainEdge(source, from, plan, 0, 1);
+            for (int i = 1; i < last; i++) {
+                WaypointNode to = new WaypointNode(nodes.get(i));
+                added |= retainEdge(from, to, plan, i - 1, i + 1);
+                from = to;
             }
-            return retainEdge(first, target, plan, nodes.size() - 2, nodes.size()) || added;
+            // The target key stands in for the final cell; a one-cell plan has only its connector cell.
+            added |= retainEdge(from, target, plan, Math.max(0, last - 1), last + 1);
+            return added;
         }
 
         private boolean retainEdge(MeshNode from, MeshNode to, NavigationPlan plan, int start, int end) {
@@ -867,30 +755,21 @@ public final class SharedMeshCoordinator implements AutoCloseable {
     private static final class TargetUsage {
         int members;
         long lastUsedTick;
-
-        TargetUsage(long tick) {
-            lastUsedTick = tick;
-        }
     }
 
     private record Membership(long id, Region region, TargetNode target) {
     }
 
-    private sealed interface MeshNode permits SourceNode, WaypointNode,
-            TargetNode {
+    private sealed interface MeshNode permits SourceNode, WaypointNode, TargetNode {
     }
 
-    private record SourceNode(
-            ExactPosition position, StartCompatibility start)
-            implements MeshNode {
+    private record SourceNode(ExactPosition position, StartCompatibility start) implements MeshNode {
     }
 
-    private record WaypointNode(PathNode waypoint)
-            implements MeshNode {
+    private record WaypointNode(PathNode waypoint) implements MeshNode {
     }
 
-    private record TargetNode(Object targetKey, TargetCell cell)
-            implements MeshNode {
+    private record TargetNode(Object targetKey, TargetCell cell) implements MeshNode {
     }
 
     private record EdgeKey(MeshNode from, MeshNode to) {
@@ -909,15 +788,12 @@ public final class SharedMeshCoordinator implements AutoCloseable {
     }
 
     private record RegionKey(
-            Identity world, int regionX, int regionY, int regionZ,
-            Compatibility compatibility) {
-        static RegionKey of(
-                NavigationRequest request, SharedMeshPolicy config) {
+            Identity world, int regionX, int regionY, int regionZ, Compatibility compatibility) {
+        static RegionKey of(NavigationRequest request, SharedMeshPolicy config) {
             return new RegionKey(
                     new Identity(request.blocks()),
                     Math.floorDiv(request.start().blockX(), config.regionSize()),
-                    Math.floorDiv(request.start().blockY(),
-                            config.verticalRegionSize()),
+                    Math.floorDiv(request.start().blockY(), config.verticalRegionSize()),
                     Math.floorDiv(request.start().blockZ(), config.regionSize()),
                     Compatibility.of(request));
         }
@@ -936,21 +812,17 @@ public final class SharedMeshCoordinator implements AutoCloseable {
      * {@link StartCompatibility}.</p>
      */
     private record Compatibility(
-            BoundingBox boundingBox,
-            NavigationProfile profile, List<NavigationInfluence> influences,
+            BoundingBox boundingBox, NavigationProfile profile, List<NavigationInfluence> influences,
             int seaLevel, int minBuildHeight, int maxBuildHeight,
-            double maxPathLength, int reachRange,
-            double maxVisitedMultiplier, double nodeSearchRange) {
+            double maxPathLength, int reachRange, double maxVisitedMultiplier, double nodeSearchRange) {
         static Compatibility of(NavigationRequest request) {
             EntityTraversalState state = request.entityState();
             return new Compatibility(
                     request.boundingBox(), request.profile(),
-                    NavigationInfluence.byDeclaredEquality(
-                            request.influences()), request.seaLevel(),
-                    state.minBuildHeight(), state.maxBuildHeight(),
-                    request.maxPathLength(),
-                    request.reachRange(), request.maxVisitedMultiplier(),
-                    request.nodeSearchRange());
+                    NavigationInfluence.byDeclaredEquality(request.influences()),
+                    request.seaLevel(), state.minBuildHeight(), state.maxBuildHeight(),
+                    request.maxPathLength(), request.reachRange(),
+                    request.maxVisitedMultiplier(), request.nodeSearchRange());
         }
     }
 
@@ -973,27 +845,23 @@ public final class SharedMeshCoordinator implements AutoCloseable {
      * certificate.</p>
      */
     private record StartCompatibility(
-            boolean onGround, boolean inWater, Set<Block> standableFluids,
-            List<Point> startCandidates) {
+            boolean onGround, boolean inWater, Set<Block> standableFluids, List<Point> startCandidates) {
         static StartCompatibility of(EntityTraversalState state) {
             return new StartCompatibility(
                     state.onGround(), state.inWater(),
-                    state.standableFluids(),
-                    state.pathfindingStartCandidates());
+                    state.standableFluids(), state.pathfindingStartCandidates());
         }
     }
 
-    private static final class Identity {
-        final Object value;
-
-        Identity(Object value) {
-            this.value = Objects.requireNonNull(value);
+    /** Keys a world by reference, so two worlds that happen to compare equal never share a region. */
+    private record Identity(Object value) {
+        Identity {
+            Objects.requireNonNull(value);
         }
 
         @Override
         public boolean equals(Object object) {
-            return object instanceof Identity identity
-                    && value == identity.value;
+            return object instanceof Identity identity && value == identity.value;
         }
 
         @Override

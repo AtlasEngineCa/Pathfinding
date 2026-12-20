@@ -18,79 +18,71 @@ import java.util.concurrent.CompletableFuture;
 final class ControllerPathScheduler implements AutoCloseable {
     private final AsyncEntityPathfindingService service;
     private final ControllerSchedulingOptions options;
-    private final TreeSet<Task> waiting = new TreeSet<>((left, right) -> {
-        int priority = Integer.compare(right.priority, left.priority);
-        return priority != 0 ? priority : Long.compare(left.sequence, right.sequence);
-    });
+    /** Intents not yet admitted, best first. Each is also its key's entry in {@link #latest}. */
+    private final TreeSet<Task> waiting = new TreeSet<>();
+    /** The newest unfinished intent per key, whether waiting or admitted. */
     private final Map<Object, Task> latest = new HashMap<>();
+    /** Present while this thread is inside {@link #dispatch}. */
     private final ThreadLocal<ArrayDeque<Task>> dispatchQueue = new ThreadLocal<>();
     private long sequence;
     private int running;
     private boolean closed;
 
-    ControllerPathScheduler(AsyncEntityPathfindingService service,
-                            ControllerSchedulingOptions options) {
+    ControllerPathScheduler(AsyncEntityPathfindingService service, ControllerSchedulingOptions options) {
         this.service = service;
         this.options = options;
     }
 
-    CompletableFuture<PathResult> submitLatest(
-            Object key, NavigationRequest request, int priority) {
+    CompletableFuture<PathResult> submitLatest(Object key, NavigationRequest request, int priority) {
         if (key == null || request == null) {
             throw new IllegalArgumentException("key and request are required");
         }
-        Task previous;
-        Task evicted = null;
         Task task;
-        boolean shed = false;
+        Task previous;
+        Task shed = null;
         List<Task> ready;
         synchronized (this) {
-            if (closed) return CompletableFuture
-                    .completedFuture(PathResult.SHED);
+            if (closed) return CompletableFuture.completedFuture(PathResult.SHED);
             previous = latest.remove(key);
             if (previous != null) waiting.remove(previous);
 
-            task = new Task(this, key, request, priority, sequence++);
+            task = new Task(key, request, priority, sequence++);
             if (waiting.size() >= options.maximumDeferredRequests()) {
-                Task worst = waiting.isEmpty() ? null : waiting.last();
-                if (worst == null
-                        || waiting.comparator().compare(task, worst) >= 0) {
-                    shed = true;
-                } else {
-                    waiting.remove(worst);
-                    latest.remove(worst.key, worst);
-                    evicted = worst;
-                }
+                // Full: the worst intent sheds, which is the new one unless it outranks a waiting one.
+                shed = task.compareTo(waiting.last()) < 0 ? waiting.pollLast() : task;
+                latest.remove(shed.key, shed);
             }
-            if (!shed) {
+            if (shed != task) {
                 latest.put(key, task);
                 waiting.add(task);
             }
-            ready = drain();
+            ready = admit();
         }
         if (previous != null) cancelDetached(previous);
-        if (evicted != null) evicted.complete(PathResult.SHED);
-        if (shed) task.complete(PathResult.SHED);
+        if (shed != null) shed.complete(PathResult.SHED);
         dispatch(ready);
         return task;
     }
 
-    private List<Task> drain() {
+    /** Moves waiting intents into free search slots, for the caller to dispatch outside the lock. */
+    private List<Task> admit() {
         if (closed || waiting.isEmpty() || running >= options.maximumConcurrentSearches()) {
             return List.of();
         }
         List<Task> ready = new ArrayList<>();
-        while (running < options.maximumConcurrentSearches()
-                && !waiting.isEmpty()) {
-            Task task = waiting.pollFirst();
-            if (task.isDone() || latest.get(task.key) != task) continue;
+        while (running < options.maximumConcurrentSearches() && !waiting.isEmpty()) {
+            ready.add(waiting.pollFirst());
             running++;
-            task.running = true;
-            ready.add(task);
         }
         return ready;
     }
 
+    /**
+     * Hands admitted intents to the service. A search that is shed or
+     * cancelled completes inline and admits its successor from inside this
+     * call, so a nested call only queues for the outermost one instead of
+     * recursing once per waiting intent.
+     */
     private void dispatch(List<Task> ready) {
         if (ready.isEmpty()) return;
         ArrayDeque<Task> queue = dispatchQueue.get();
@@ -101,54 +93,41 @@ final class ControllerPathScheduler implements AutoCloseable {
         queue = new ArrayDeque<>(ready);
         dispatchQueue.set(queue);
         try {
-            Task task;
-            while ((task = queue.pollFirst()) != null) {
-                Task current = task;
-                CompletableFuture<PathResult> delegate =
-                        service.submitIfCurrent(current.key, current.request,
-                                () -> isCurrent(current));
-                current.delegate = delegate;
-                delegate.whenComplete((result, failure) ->
-                        finished(current, result, failure));
-                if (current.isCancelled()) delegate.cancel(true);
+            while (!queue.isEmpty()) {
+                start(queue.pollFirst());
             }
         } finally {
             dispatchQueue.remove();
         }
     }
 
+    private void start(Task task) {
+        CompletableFuture<PathResult> delegate =
+                service.submitIfCurrent(task.key, task.request, () -> isCurrent(task));
+        task.delegate = delegate;
+        delegate.whenComplete((result, failure) -> finished(task, result, failure));
+        // A cancellation that raced the assignment above found no delegate to cancel.
+        if (task.isCancelled()) delegate.cancel(true);
+    }
+
     private synchronized boolean isCurrent(Task task) {
         return latest.get(task.key) == task;
     }
 
-    private void finished(
-            Task task, PathResult result, Throwable failure) {
+    private void finished(Task task, PathResult result, Throwable failure) {
         List<Task> ready;
         synchronized (this) {
-            if (task.running) {
-                task.running = false;
-                running--;
-            }
+            running--;
             latest.remove(task.key, task);
-            ready = drain();
+            ready = admit();
         }
-        if (!task.isDone()) {
-            if (failure == null) task.complete(result);
-            else task.completeExceptionally(failure);
-        }
+        if (failure == null) task.complete(result);
+        else task.completeExceptionally(failure);
         dispatch(ready);
     }
 
-    private void cancel(Task task) {
-        synchronized (this) {
-            waiting.remove(task);
-            latest.remove(task.key, task);
-        }
-        cancelDetached(task);
-    }
-
     private static void cancelDetached(Task task) {
-        task.cancelDirect();
+        task.publishCancellation();
         if (task.delegate != null) task.delegate.cancel(true);
     }
 
@@ -162,7 +141,7 @@ final class ControllerPathScheduler implements AutoCloseable {
 
     @Override
     public void close() {
-        ArrayList<Task> tasks;
+        List<Task> tasks;
         synchronized (this) {
             if (closed) return;
             closed = true;
@@ -173,33 +152,38 @@ final class ControllerPathScheduler implements AutoCloseable {
         tasks.forEach(ControllerPathScheduler::cancelDetached);
     }
 
-    private static final class Task
-            extends CompletableFuture<PathResult> {
-        private final ControllerPathScheduler owner;
+    private final class Task extends CompletableFuture<PathResult> implements Comparable<Task> {
         private final Object key;
         private final NavigationRequest request;
         private final int priority;
         private final long sequence;
         private volatile CompletableFuture<PathResult> delegate;
-        private boolean running;
 
-        private Task(ControllerPathScheduler owner, Object key,
-                     NavigationRequest request, int priority, long sequence) {
-            this.owner = owner;
+        private Task(Object key, NavigationRequest request, int priority, long sequence) {
             this.key = key;
             this.request = request;
             this.priority = priority;
             this.sequence = sequence;
         }
 
+        /** Higher priority first, then first come, first served. */
+        @Override
+        public int compareTo(Task other) {
+            int byPriority = Integer.compare(other.priority, priority);
+            return byPriority != 0 ? byPriority : Long.compare(sequence, other.sequence);
+        }
+
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {
-            owner.cancel(this);
+            synchronized (ControllerPathScheduler.this) {
+                waiting.remove(this);
+                latest.remove(key, this);
+            }
+            cancelDetached(this);
             return isCancelled();
         }
 
-        private void cancelDirect() {
-            if (isDone()) return;
+        private void publishCancellation() {
             super.cancel(true);
         }
     }

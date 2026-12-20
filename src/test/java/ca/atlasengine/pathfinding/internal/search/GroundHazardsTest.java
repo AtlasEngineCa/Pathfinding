@@ -21,14 +21,14 @@ class GroundHazardsTest {
             if (x == 255 && y == 1 && z == 0) return Block.WATER;
             return Block.AIR;
         };
-        var hazards = new GroundHazards();
+        var hazards = new GroundHazards(Integer.MIN_VALUE, Integer.MAX_VALUE, 0);
         var profile = TerrainClassification.NONE;
-        assertEquals(TerrainType.DAMAGING_IN_NEIGHBOR, hazards.at(world, 0, 1, 0, profile));
+        assertEquals(TerrainType.DAMAGING_IN_NEIGHBOR, hazards.at(world, 0, 1, 0, TerrainType.WALKABLE, profile));
         int firstReads = reads[0];
-        assertEquals(TerrainType.DAMAGING_IN_NEIGHBOR, hazards.at(world, 0, 1, 0, profile));
+        assertEquals(TerrainType.DAMAGING_IN_NEIGHBOR, hazards.at(world, 0, 1, 0, TerrainType.WALKABLE, profile));
         assertEquals(firstReads, reads[0]);
-        assertEquals(TerrainType.WATER_BORDER, hazards.at(world, 256, 1, 0, profile));
-        assertEquals(TerrainType.DAMAGING_IN_NEIGHBOR, hazards.at(world, 0, 1, 0, profile));
+        assertEquals(TerrainType.WATER_BORDER, hazards.at(world, 256, 1, 0, TerrainType.WALKABLE, profile));
+        assertEquals(TerrainType.DAMAGING_IN_NEIGHBOR, hazards.at(world, 0, 1, 0, TerrainType.WALKABLE, profile));
     }
 
     @Test
@@ -54,7 +54,7 @@ class GroundHazardsTest {
             }
             return grid[gx][gy][gz];
         };
-        var hazards = new GroundHazards();
+        var hazards = new GroundHazards(Integer.MIN_VALUE, Integer.MAX_VALUE, 0);
         for (int x = offsetX + 1; x < offsetX + grid.length - 1; x++) {
             for (int y = offsetY + 1; y < offsetY + grid[0].length - 1; y++) {
                 for (int z = offsetZ + 1; z < offsetZ + grid[0][0].length - 1; z++) {
@@ -77,7 +77,7 @@ class GroundHazardsTest {
                 assertTrue(y >= minY && y <= maxY, () -> "out of bounds read at y=" + y);
                 return Block.AIR;
             };
-            var hazards = new GroundHazards(minY, maxY);
+            var hazards = new GroundHazards(minY, maxY, minY);
             for (int x : new int[]{Integer.MIN_VALUE, 0, Integer.MAX_VALUE}) {
                 for (int y = minY; y <= maxY; y++) {
                     assertEquals(TerrainType.WALKABLE,
