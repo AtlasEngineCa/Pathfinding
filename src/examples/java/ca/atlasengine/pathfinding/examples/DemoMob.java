@@ -6,10 +6,9 @@ import ca.atlasengine.pathfinding.PathDebugRenderer;
 import net.kyori.adventure.text.Component;
 import net.minestom.server.component.DataComponents;
 import net.minestom.server.coordinate.Point;
+import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
-
-import java.util.function.Supplier;
 
 /**
  * A demo mob and the one controller that navigates it.
@@ -22,7 +21,6 @@ public final class DemoMob extends EntityCreature implements AutoCloseable {
     private static final PathDebugRenderer DEBUG_PATH = new PathDebugRenderer();
 
     private EntityNavigationController controller;
-    private Supplier<Point> quarry;
 
     public DemoMob(EntityType type, String label) {
         super(type);
@@ -40,13 +38,8 @@ public final class DemoMob extends EntityCreature implements AutoCloseable {
         controller.moveTo(target);
     }
 
-    /**
-     * Re-reads the destination on every tick. Retargeting this often is
-     * supported: a route already being followed is kept until its replacement
-     * lands, so the mob never stands still waiting for a search.
-     */
-    public void pursue(Supplier<Point> target) {
-        quarry = target;
+    public void chase(Entity target) {
+        controller.chase(target);
     }
 
     public NavigationState state() {
@@ -60,7 +53,6 @@ public final class DemoMob extends EntityCreature implements AutoCloseable {
     @Override
     public void update(long time) {
         if (controller != null) {
-            if (quarry != null) controller.moveTo(quarry.get());
             controller.tick();
             DEBUG_PATH.render(controller);
         }

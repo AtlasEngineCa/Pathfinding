@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding.examples;
 
-import ca.atlasengine.pathfinding.EntityTargets;
 import ca.atlasengine.pathfinding.NavigationSystem;
 import ca.atlasengine.pathfinding.adaptive.SharedMeshStatus;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
@@ -48,15 +47,15 @@ public final class Demos {
     }
 
     /**
-     * Retargeting on every tick. The controller keeps following the route it
-     * has until a replacement lands, so the mob never stalls waiting.
+     * Chasing an entity. The controller keeps following the route it has
+     * until a replacement lands, so the mob never stalls waiting.
      */
     public static void chase(DemoSession session) {
         Player player = session.player();
         player.teleport(DemoWorld.PLAZA);
         session.spawn(EntityType.ZOMBIE, "chase", DemoWorld.CHASE_START)
-                .pursue(() -> EntityTargets.supportedPosition(player));
-        say(session, "Run. It calls moveTo(player) every tick.");
+                .chase(player);
+        say(session, "Run. It was told to chase(player) once.");
     }
 
     /** Platform jumping: off in every baseline profile, on here. */

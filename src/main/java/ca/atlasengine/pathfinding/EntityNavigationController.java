@@ -73,6 +73,10 @@ public class EntityNavigationController implements AutoCloseable {
     private static final int MAX_WAYPOINT_RECOVERIES = 3;
     /** Distance travelled since the last such search that shows it worked. */
     private static final double RECOVERY_PROGRESS = 2;
+    /** Ticks between searches for a target that is asked for again without having moved. */
+    private static final int REFRESH_INTERVAL_TICKS = 20;
+    /** The same once the planner has given up on that target, which costs its largest searches to find out. */
+    private static final int UNREACHABLE_REFRESH_INTERVAL_TICKS = 40;
     private static final WalkMovementExecutor WALK = new WalkMovementExecutor();
     private static final ClimbMovementExecutor CLIMB = new ClimbMovementExecutor();
     private static final MovementExecutor VOLUME = new VolumeMovementExecutor();
@@ -117,6 +121,12 @@ public class EntityNavigationController implements AutoCloseable {
     /** Tick before which shed work is not resubmitted, or zero when no shed search awaits its retry. */
     private int shedBackoffUntilTick;
     private boolean replanRequested;
+    /** Whether the current navigation came from a destination rather than a replayed plan. */
+    private boolean planningOwnRoute;
+    /** Whether the current target was asked for again since its last search began. */
+    private boolean refreshRequested;
+    /** The entity being chased, or null. */
+    private Entity quarry;
     private boolean spliceSuppressed;
     private boolean travelRequired = true;
     private PathStop routeStop = PathStop.NOT_SEARCHED;
@@ -170,6 +180,13 @@ public class EntityNavigationController implements AutoCloseable {
         this.wallClimberFallback = profile.mode() == NavigationMode.WALL_CLIMBER;
     }
 
+    /**
+     * Sends the entity to a position. Cheap enough to call on every tick:
+     * while the target stays in one block, the route or search already under
+     * way is kept and only refreshed about once a second, so world changes
+     * nobody reported are still noticed. Call {@link #recomputePath()} to
+     * replan at once.
+     */
     public void moveTo(Point newTarget) {
         moveTo(newTarget, List.of(), NavigationModifiers.NONE);
     }
@@ -188,9 +205,46 @@ public class EntityNavigationController implements AutoCloseable {
 
     /**
      * Plans using both dynamic world influences and immutable, request-scoped
-     * changes to the entity's normal terrain costs or capabilities.
+     * changes to the entity's normal terrain costs or capabilities. Influences
+     * and modifiers that do not equal the previous ones start a new search.
      */
     public void moveTo(Point newTarget, List<NavigationInfluence> influences, NavigationModifiers modifiers) {
+        quarry = null;
+        navigateTo(newTarget, influences, modifiers);
+    }
+
+    /**
+     * Keeps after another entity until told otherwise. Each {@link #tick()}
+     * aims at the ground the quarry stands on and replans as it moves, so
+     * nothing else needs calling. On arrival the controller reads
+     * {@link NavigationState#COMPLETED} and sets off again once the quarry
+     * moves away.
+     *
+     * <p>Ends with {@link #moveTo}, {@link #follow}, {@link #stop()}, or when
+     * the quarry is removed or changes instance.</p>
+     */
+    public void chase(Entity newQuarry) {
+        if (newQuarry == null || newQuarry == entity) throw new IllegalArgumentException("quarry");
+        quarry = newQuarry;
+        chaseQuarry();
+    }
+
+    private void chaseQuarry() {
+        if (quarry.isRemoved() || quarry.getInstance() != entity.getInstance()) {
+            stop();
+            return;
+        }
+        Point position = EntityTargets.supportedPosition(quarry);
+        if (state == NavigationState.COMPLETED) {
+            target = position;
+            if (goalReached()) return;
+        } else if (state.terminal() && lastSubmitTick >= 0 && tick - lastSubmitTick < REFRESH_INTERVAL_TICKS) {
+            return;
+        }
+        navigateTo(position, List.of(), NavigationModifiers.NONE);
+    }
+
+    private void navigateTo(Point newTarget, List<NavigationInfluence> influences, NavigationModifiers modifiers) {
         if (newTarget != null && !Points.finite(newTarget)) {
             throw new IllegalArgumentException("target coordinates must be finite");
         }
@@ -199,8 +253,23 @@ public class EntityNavigationController implements AutoCloseable {
             transition(NavigationState.FAILED);
             return;
         }
+        if (alreadyNavigating(newTarget, influences, modifiers) && !refreshDue()) {
+            target = newTarget;
+            refreshRequested = true;
+            return;
+        }
         beginNavigation(newTarget, List.copyOf(influences), modifiers,
                 snapshotDynamicTerrain(modifiers.applyTo(currentBaseProfile())));
+        planningOwnRoute = true;
+        if (goalReached()) {
+            // The next tick completes it. The replan is only for an entity
+            // moved off its goal before then.
+            cancelPending();
+            splicer.disarm();
+            abandonRoute();
+            replanRequested = true;
+            return;
+        }
         // Only moveTo() abandons the route the entity is on and stops the
         // motion that route was driving; follow() keeps both. A route that
         // can still be followed is kept until its replacement lands, so
@@ -211,6 +280,26 @@ public class EntityNavigationController implements AutoCloseable {
             replanner.reset(entity.getPosition().distance(target));
         }
         recomputePath(RouteReplanEvent.Reason.NEW_TARGET);
+    }
+
+    /** Whether a destination is the one being navigated to, by the same rules and with the same body. */
+    private boolean alreadyNavigating(Point newTarget, List<NavigationInfluence> influences,
+                                      NavigationModifiers modifiers) {
+        if (!planningOwnRoute || target == null || state.terminal() || bodyChanged()) return false;
+        BoundingBox box = entity.getBoundingBox();
+        return Footprint.graphPosition(newTarget, box).sameBlock(Footprint.graphPosition(target, box))
+                && activeModifiers.equals(modifiers)
+                && NavigationInfluence.byDeclaredEquality(activeInfluences)
+                .equals(NavigationInfluence.byDeclaredEquality(influences));
+    }
+
+    /** Whether the last search for the current target is old enough, or lost, to be worth repeating. */
+    private boolean refreshDue() {
+        if (pending != null) return searchSettledOrAbandoned();
+        // Unloaded chunks may arrive at any time, so they do not count as giving up.
+        int interval = targetUnreachable && routeStop != PathStop.TERRAIN_UNLOADED
+                ? UNREACHABLE_REFRESH_INTERVAL_TICKS : REFRESH_INTERVAL_TICKS;
+        return tick - lastSubmitTick >= interval;
     }
 
     /**
@@ -226,6 +315,7 @@ public class EntityNavigationController implements AutoCloseable {
         if (!entity.getBoundingBox().equals(plan.boundingBox())) {
             throw new IllegalArgumentException("plan bounding box does not match entity");
         }
+        quarry = null;
         observeSearchLanding();
         PathPostProcessor.Result processed = PathPostProcessor.process(
                 entity.getInstance(), plan.profile(), entity.getPosition(), plan.nodes());
@@ -264,6 +354,8 @@ public class EntityNavigationController implements AutoCloseable {
     private void beginNavigation(Point newTarget, List<NavigationInfluence> influences,
                                  NavigationModifiers modifiers, NavigationProfile profile) {
         target = newTarget;
+        planningOwnRoute = false;
+        refreshRequested = false;
         // Judged before the profile changes, against the one being left.
         travelRequired = !goalReached();
         targetUnreachable = false;
@@ -376,6 +468,7 @@ public class EntityNavigationController implements AutoCloseable {
             cancelNavigation();
             return;
         }
+        if (quarry != null) chaseQuarry();
         // Geometry changes take precedence over an unconsumed search result.
         if (blockChangePending.get() && blockChangePending.getAndSet(false)) {
             replanForBlockChange();
@@ -383,7 +476,10 @@ public class EntityNavigationController implements AutoCloseable {
             recomputePath(RouteReplanEvent.Reason.BOUNDING_BOX_CHANGED);
         }
         acceptPending();
-        if (replanRequested) retryDeferredReplan();
+        if (refreshRequested && !state.terminal() && refreshDue()) {
+            navigateTo(target, activeInfluences, activeModifiers);
+        }
+        if (replanRequested && !goalReached()) retryDeferredReplan();
         // Closing runs before the route is followed and outside it, so a
         // manipulated block is still restored once the route ends.
         manipulator.closeBehind(entity.getInstance(),
@@ -395,6 +491,7 @@ public class EntityNavigationController implements AutoCloseable {
             return;
         }
         if (goalReached()) {
+            replanRequested = false;
             restoreGravity();
             transition(NavigationState.COMPLETED);
             return;
@@ -478,6 +575,7 @@ public class EntityNavigationController implements AutoCloseable {
         lastSubmitTick = tick;
         shedBackoffUntilTick = 0;
         replanRequested = false;
+        refreshRequested = false;
         activeNavigationProfile = snapshotDynamicTerrain(activeModifiers.applyTo(currentBaseProfile()));
         generation++;
         replanner.beginSegment(entity.getPosition().distance(destination));
@@ -1131,6 +1229,9 @@ public class EntityNavigationController implements AutoCloseable {
 
     /** Stops navigation on the tick thread. A later moveTo or follow starts a new route. */
     public void stop() {
+        quarry = null;
+        planningOwnRoute = false;
+        refreshRequested = false;
         cancelPending();
         if (target != null && !state.terminal()) stopDrivenMotion();
         restoreGravity();

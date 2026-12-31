@@ -4,8 +4,10 @@ import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
 import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -75,6 +77,23 @@ public final class NavigationModifiers {
             profile = profile.withPathToTargetsBelowSurface(pathToTargetsBelowSurface);
         }
         return profile;
+    }
+
+    @Override
+    public boolean equals(Object object) {
+        if (this == object) return true;
+        return object instanceof NavigationModifiers other && values().equals(other.values());
+    }
+
+    @Override
+    public int hashCode() {
+        return values().hashCode();
+    }
+
+    /** Every setting, null where unset, in a fixed order. */
+    private List<Object> values() {
+        return Arrays.asList(terrainCosts, canPassDoors, canOpenDoors, blockManipulation, canFloat,
+                canWalkOverFences, avoidSun, platformJump, climbables, pathToTargetsBelowSurface);
     }
 
     public static Builder builder() {

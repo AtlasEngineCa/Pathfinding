@@ -88,11 +88,16 @@ the block. For shared-mesh pursuit, advance the world revision passed to
 
 Searching happens off the tick thread, following happens on it, and you never
 wait for a path. `moveTo` is cheap enough to call every tick: the mob keeps its
-current route until the replacement lands, so a chased target never stands
-still. To end a movement command while keeping the controller, call
+current route until the replacement lands, and while the target stays in the
+same block no new search runs beyond a refresh about once a second (every two
+seconds for a target that turned out unreachable). Call
+`controller.recomputePath()` to replan at once. To end a movement command while keeping the controller, call
 `controller.stop()` on the tick thread. A later `moveTo` or `follow` starts a new route.
-For a moving entity, pass `EntityTargets.supportedPosition(target)` to `moveTo`
-when updating its destination.
+
+To go after a moving entity, call `controller.chase(target)` once. Ticking the
+controller then keeps the route up to date, stops at the target, and sets off
+again when it moves away. If you pick the destination yourself, pass
+`EntityTargets.supportedPosition(target)` to `moveTo` rather than the raw position.
 
 `controller.state()` reports progress: `COMPLETED` arrived, `PARTIAL` ran out
 short of the goal, `STUCK` cannot walk the route it has. Chunks that are not
