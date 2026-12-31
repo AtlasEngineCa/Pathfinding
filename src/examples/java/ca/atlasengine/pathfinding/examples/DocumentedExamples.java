@@ -1,51 +1,62 @@
 package ca.atlasengine.pathfinding.examples;
 
+import ca.atlasengine.pathfinding.ControllerConfig;
 import ca.atlasengine.pathfinding.EntityNavigationController;
-import ca.atlasengine.pathfinding.NavigationOptions;
-import ca.atlasengine.pathfinding.NavigationState;
+import ca.atlasengine.pathfinding.MoveOptions;
+import ca.atlasengine.pathfinding.NavigationConfig;
+import ca.atlasengine.pathfinding.NavigationPlan;
+import ca.atlasengine.pathfinding.NavigationPlanCache;
 import ca.atlasengine.pathfinding.NavigationSystem;
 import ca.atlasengine.pathfinding.PathDebugRenderer;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshNavigation;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshOptions;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPursuit;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshStatus;
+import ca.atlasengine.pathfinding.SharedMeshPolicy;
+import ca.atlasengine.pathfinding.SharedMeshPursuit;
+import ca.atlasengine.pathfinding.event.EntityNavigationEvent;
 import ca.atlasengine.pathfinding.event.NavigationCompletedEvent;
 import ca.atlasengine.pathfinding.event.NavigationStuckEvent;
+import ca.atlasengine.pathfinding.event.PathComputedEvent;
 import ca.atlasengine.pathfinding.event.RouteReplanEvent;
-import ca.atlasengine.pathfinding.influence.BlockAvoidanceInfluence;
-import ca.atlasengine.pathfinding.influence.EntityFearInfluence;
-import ca.atlasengine.pathfinding.influence.EntitySnapshot;
+import ca.atlasengine.pathfinding.event.TargetUnreachableEvent;
+import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.influence.ReturnRadiusInfluence;
+import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
+import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.result.PathResult;
+import ca.atlasengine.pathfinding.result.PathStop;
+import ca.atlasengine.pathfinding.search.EntityPathfinder;
+import ca.atlasengine.pathfinding.search.NavigationRequest;
+import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
+import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
+import net.minestom.server.collision.BoundingBox;
+import net.minestom.server.coordinate.Area;
+import net.minestom.server.coordinate.BlockVec;
 import net.minestom.server.coordinate.Point;
-import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
+import net.minestom.server.entity.EntityCreature;
+import net.minestom.server.entity.EntityType;
+import net.minestom.server.event.EventFilter;
+import net.minestom.server.event.EventNode;
+import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.block.Block;
+import net.minestom.server.particle.Particle;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
- * Every code block printed in {@code README.md} and on the wiki, compiled.
- *
- * <p>This source set is built by {@code build}, so a snippet that stops
- * matching the API breaks the build instead of quietly misleading a reader.
- * Nothing here runs; it exists to be compiled. When a documented example
- * changes, change it here too.</p>
+ * The code in {@code README.md} and on the wiki, compiled with every build so
+ * that it cannot fall behind the API. Nothing here runs. When you change a
+ * documented snippet, change it here too.
  *
  * @see <a href="https://github.com/AtlasEngineCa/Pathfinding/wiki">the wiki</a>
  */
@@ -54,178 +65,272 @@ final class DocumentedExamples {
     private DocumentedExamples() {
     }
 
-    /** README, and wiki "Getting Started". */
-    static void gettingStarted(Entity mob, Point destination) {
-        NavigationSystem navigation = NavigationSystem.create();
+    /** README, Home and Getting Started. */
+    static void moving(Instance instance, Entity mob, Entity player, Point destination) {
+        NavigationSystem navigation = NavigationSystem.create();   // once, for the server
 
         EntityNavigationController controller = navigation.controller(mob);
-        controller.moveTo(destination);
-
-        controller.tick();
-
-        controller.close();
+        controller.moveTo(destination);                            // the mob walks there
+        controller.chase(player);
+        controller.stop();
+        navigation.watchBlockChanges(instance);
         navigation.close();
     }
 
-    /** Wiki, "Start here": reading controller state. */
-    static void readingState(EntityNavigationController controller, Entity mob) {
+    /** Getting Started: ticking it yourself. */
+    static final class Guard extends EntityCreature {
+        private final EntityNavigationController controller;
+
+        Guard(NavigationSystem navigation) {
+            super(EntityType.ZOMBIE);
+            controller = navigation.controller(this,
+                    ControllerConfig.builder().autoTick(false).build());
+        }
+
+        @Override
+        public void update(long time) {
+            controller.tick();
+            super.update(time);
+        }
+    }
+
+    /** Getting Started. */
+    static void state(EntityNavigationController controller, Entity mob) {
         switch (controller.state()) {
-            case COMPUTING, FOLLOWING -> {}
-            case COMPLETED -> onArrived(mob);
-            case PARTIAL -> {
+            case COMPUTING, FOLLOWING -> {}               // on its way
+            case COMPLETED -> arrived(mob);
+            case PARTIAL -> {                             // the path stops short of the target
                 if (controller.targetUnreachable()) chooseAnotherGoal(mob);
             }
-            case STUCK -> unwedge(mob);
+            case STUCK -> teleportHome(mob);              // has a path but cannot walk it
             case IDLE, FAILED, CANCELLED -> {}
         }
     }
 
-    /** Wiki, "Tuning the system". */
-    static NavigationOptions tuning() {
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(8)
-                .queueCapacity(256)
-                .movementPerTick(0.2)
-                .build()) {
-            return navigation.options();
-        }
-    }
+    /** README and Getting Started. */
+    static void configuration(Entity mob) {
+        NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(4)
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(0.25).build())
+                .build());
 
-    /** Wiki, "Modifiers". */
-    static void modifiers(EntityNavigationController controller, Entity owner) {
-        NavigationModifiers following = NavigationModifiers.builder()
-                .terrainCost(TerrainType.WATER, 0)
+        EntityNavigationController runner = navigation.controller(mob,
+                ControllerConfig.builder()
+                        .movementPerTick(0.35)
+                        .reachRange(2)
+                        .build());
+
+        ControllerConfig faster = navigation.config().controllerDefaults().toBuilder()
+                .movementPerTick(0.35)
                 .build();
-
-        controller.moveTo(owner.getPosition(), following);
     }
 
-    /** Wiki, "Influences". */
-    static void influences(EntityNavigationController controller, Point target,
-                           List<EntitySnapshot> threatSnapshots,
-                           Point firstBlock, Point lastBlock,
-                           Point home, Point start) {
-        List<NavigationInfluence> influences = List.of(
-                new EntityFearInfluence(threatSnapshots, 8, 2, 20),
-                new BlockAvoidanceInfluence(Set.of(Block.CACTUS), 1, true, 0),
-                NavigationZoneInfluence.blocks(
-                        firstBlock, lastBlock, true, 0, "temporary-danger"),
-                new ReturnRadiusInfluence(home, start, 32));
-
-        controller.moveTo(target, influences, NavigationModifiers.NONE);
-
-        NavigationZoneInfluence closed = NavigationZoneInfluence.blocks(
-                new Vec(4, 64, 4), new Vec(6, 66, 6), true, 0, "closed-road");
-        NavigationArea plaza = NavigationArea.blocks(
-                new Vec(4, 64, 4), new Vec(6, 66, 6), "plaza");
+    /** README. */
+    static void moveOptions(EntityNavigationController controller, Point target,
+                            Point cornerA, Point cornerB, List<Entity> enemies) {
+        controller.moveTo(target, MoveOptions.of(
+                NavigationInfluence.forbid(NavigationArea.blocks(cornerA, cornerB)),
+                NavigationInfluence.avoidEntities(enemies, 8, 20)));
     }
 
-    /** Wiki, "Custom mobs". */
-    static EntityNavigationController customMob(
-            NavigationSystem navigation, Entity entity) {
-        TerrainClassification moddedTerrain = TerrainClassification.ofBlocks(
-                Map.of(Block.SCULK, TerrainType.DAMAGING,
-                        Block.SLIME_BLOCK, TerrainType.STICKY_HONEY));
+    /** Reacting to Navigation. */
+    static void events(NavigationSystem navigation) {
+        navigation.eventNode()
+                .addListener(NavigationCompletedEvent.class, event -> arrived(event.getEntity()))
+                .addListener(NavigationStuckEvent.class, event -> teleportHome(event.getEntity()))
+                .addListener(TargetUnreachableEvent.class, event -> chooseAnotherGoal(event.getEntity()));
 
-        MobTraversalProfile ashcrawler = MobTraversalProfile.builder("ashcrawler")
-                .from(MobTraversalProfile.STRIDER)
-                .malus(TerrainType.DAMAGING, 4)
+        EventNode<EntityNavigationEvent> guards = EventNode.type("guards",
+                EventFilter.from(EntityNavigationEvent.class, Entity.class, EntityNavigationEvent::getEntity),
+                (event, entity) -> entity instanceof Guard);
+        guards.addListener(NavigationCompletedEvent.class, event -> arrived(event.getEntity()));
+        navigation.eventNode().addChild(guards);
+
+        navigation.eventNode().addListener(RouteReplanEvent.class,
+                event -> log(event.getEntity(), event.reason()));
+    }
+
+    /** Seeing the Path. */
+    static void debugging(NavigationSystem navigation, EntityNavigationController controller,
+                          Instance instance, NavigationPlan plan, UUID watched) {
+        PathDebugRenderer renderer = new PathDebugRenderer();
+        renderer.render(controller);
+        renderer.render(instance, plan);
+
+        PathDebugRenderer custom = new PathDebugRenderer(
+                Particle.CRIT,              // behind the mob
+                Particle.END_ROD,           // ahead of it
+                Particle.SOUL_FIRE_FLAME,   // where it is heading now
+                Particle.COMPOSTER,         // reached by a jump or a climb
+                2);                         // particles per waypoint
+
+        navigation.eventNode().addListener(PathComputedEvent.class, event -> {
+            if (event.getEntity().getUuid().equals(watched)) renderer.render(event.controller());
+        });
+    }
+
+    /** Zones and Influences. */
+    static void influences(EntityNavigationController controller, Entity mob, Entity owner, Point target,
+                           Point cornerA, Point cornerB, Point turnA, Point turnB,
+                           Point from, Point to, Point home, List<Entity> enemies) {
+        controller.moveTo(target, MoveOptions.of(
+                NavigationInfluence.avoidEntities(enemies, 8, 20),
+                NavigationInfluence.forbidBlocks(1, Block.CACTUS)));
+
+        List<NavigationInfluence> all = List.of(
+                NavigationInfluence.forbid(NavigationArea.blocks(cornerA, cornerB)),
+                NavigationInfluence.penalize(NavigationArea.blocks(cornerA, cornerB), 6),
+                NavigationInfluence.forbid(Area.sphere(new BlockVec(0, 64, 0), 12)),
+                NavigationInfluence.penalize(Area.line(from, to), 6),
+                NavigationInfluence.stayInside(NavigationArea.blocks(cornerA, cornerB),
+                        NavigationArea.blocks(turnA, turnB)),
+                NavigationInfluence.stayNear(home, 32, mob.getPosition()),
+                NavigationInfluence.forbidBlocks(1, Block.CACTUS),
+                NavigationInfluence.penalizeBlocks(2, 6, Block.CAMPFIRE),
+                NavigationInfluence.avoidEntities(enemies, 8, 20),
+                NavigationInfluence.avoidEntities(enemies, 8, 20, 2));
+
+        NavigationInfluence highGround = (blocks, point, body) ->
+                point.y() < 64 ? InfluenceResult.penalty(4) : InfluenceResult.NONE;
+
+        double height = home.y();
+        NavigationInfluence shareable = NavigationInfluence.keyed(
+                (blocks, point, body) -> point.y() < height
+                        ? InfluenceResult.penalty(4) : InfluenceResult.NONE,
+                height);
+
+        controller.chase(owner, MoveOptions.builder()
+                .influence(NavigationInfluence.avoidEntities(enemies, 8, 20))
+                .modifiers(NavigationModifiers.builder()
+                        .terrainCost(TerrainType.WATER, 0)      // follow the owner through water
+                        .build())
+                .build());
+    }
+
+    /** Jumping, Climbing and Doors. */
+    static void abilities(NavigationSystem navigation, EntityNavigationController controller,
+                          Entity mob, Point target) {
+        NavigationModifiers agile = NavigationModifiers.builder()
                 .canOpenDoors(true)
-                .classification(moddedTerrain)
-                .build();
-
-        GroundCapabilities body = GroundCapabilities.builder()
-                .platformJump(PlatformJumpCapabilities.acrossGaps(3))
+                .platformJump(PlatformJumpCapabilities.acrossGaps(2))
                 .climbables(ClimbableCapabilities.STANDARD)
                 .build();
 
-        NavigationProfile profile =
-                NavigationProfile.builder(NavigationMode.GROUND, ashcrawler, body)
-                        .avoidSun(true)
-                        .build();
+        // For good
+        EntityNavigationController burglar = navigation.controller(mob,
+                ControllerConfig.builder().modifiers(agile).build());
 
-        return navigation.controllerBuilder(entity).profile(profile)
-                .movementPerTick(0.2).build();
+        // For one trip
+        controller.moveTo(target, MoveOptions.of(agile));
+
+        PlatformJumpCapabilities jump = PlatformJumpCapabilities
+                .acrossGaps(2)      // blocks of nothing to cross
+                .withRise(1)        // may land one block higher
+                .withDrop(2);       // or two blocks lower
+
+        ClimbableCapabilities slow = ClimbableCapabilities.bothDirections(2);
+
+        NavigationModifiers butler = NavigationModifiers.builder()
+                .blockManipulation(BlockManipulationCapabilities.STANDARD.closingBehind())
+                .build();
+        BlockManipulationCapabilities gates = BlockManipulationCapabilities.of(
+                OpenableBlockFamily.DOOR, OpenableBlockFamily.FENCE_GATE);
     }
 
-    /** Wiki, "Platform jumping", "Planned climbing", "Doors". */
-    static void capabilities(NavigationProfile base,
-                             EntityNavigationController controller,
-                             Point target) {
-        PlatformJumpCapabilities jump = PlatformJumpCapabilities
-                .acrossGaps(2)
-                .withRise(1)
-                .withDrop(2);
+    /** Custom Mobs. */
+    static void customMob(NavigationSystem navigation, Entity entity) {
+        NavigationProfile ashcrawler = NavigationProfile.of(EntityType.STRIDER).toBuilder()
+                .terrainCost(TerrainType.DAMAGING, 4)         // hurts, but not enough to stop it
+                .classification(TerrainClassification.ofBlocks(Map.of(
+                        Block.SCULK, TerrainType.DAMAGING,
+                        Block.SLIME_BLOCK, TerrainType.STICKY_HONEY)))
+                .maxFallDistance(6)
+                .platformJump(PlatformJumpCapabilities.acrossGaps(3))
+                .build();
 
-        NavigationProfile jumping = base.withGroundCapabilities(
-                base.groundCapabilities().withPlatformJump(jump));
+        EntityNavigationController controller = navigation.controller(entity,
+                ControllerConfig.builder().profile(ashcrawler).build());
+    }
 
-        controller.moveTo(target, NavigationModifiers.builder()
-                .platformJump(jump)
-                .build());
+    /** Terrain and World Changes. */
+    static void worldChanges(NavigationSystem navigation, Instance instance, Point position) {
+        navigation.watchBlockChanges(instance);
+        navigation.notifyBlockChanged(instance, position);
+    }
 
-        controller.moveTo(target, NavigationModifiers.builder()
-                .climbables(ClimbableCapabilities.bothDirections(1.0))
-                .build());
+    /** Planning Without the Follower. */
+    static void planning(NavigationSystem navigation, Entity mob, Point target, List<Point> exits,
+                         EntityNavigationController controller) {
+        NavigationRequest request = NavigationRequest.forEntity(mob, target).build();
+        CompletableFuture<NavigationPlan> search = navigation.plan(request);
 
-        MobTraversalProfile polite = MobTraversalProfile.builder("polite")
-                .from(base.mobProfile())
-                .blockManipulation(
-                        BlockManipulationCapabilities.STANDARD.closingBehind())
+        search.thenAccept(plan -> {
+            if (!plan.usable()) return;
+            for (PathNode node : plan.nodes()) walkTo(node.asVec());
+        });
+
+        CompletableFuture<NavigationPlan> nearestExit = navigation.plan(request, exits);
+        CompletableFuture<NavigationPlan> newest = navigation.planLatest("escort", request);
+
+        PathResult path = new EntityPathfinder().findPath(
+                request, SearchControl.timeout(Duration.ofMillis(5)));
+        if (!path.found() && path.stop() == PathStop.FRONTIER_EXHAUSTED) chooseAnotherGoal(mob);
+
+        controller.follow(search.join());
+    }
+
+    /** Planning Without the Follower. */
+    static void withoutAnEntity(Block.Getter world, Point feet, Point targetBlock) {
+        NavigationRequest request = NavigationRequest.builder(
+                        world, feet, targetBlock, new BoundingBox(0.6, 1.95, 0.6),
+                        NavigationProfile.of(EntityType.ZOMBIE))
+                .maxPathLength(128)
                 .build();
     }
 
-    /** Wiki, "The shared mesh". */
-    static void sharedMesh(Entity mob, Entity target,
-                           long worldRevision, long tick) {
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .sharedMesh(SharedMeshOptions.enabledWith(
-                        SharedMeshPolicy.builder()
-                                .promotionRequests(16)
-                                .regionSize(64)
-                                .maximumRegions(128)
-                                .build()))
-                .build()) {
-            SharedMeshNavigation mesh = navigation.sharedMesh();
+    /** Planning Without the Follower. */
+    static void caching(NavigationPlan plan, long revision, Entity guard, EntityNavigationController controller) {
+        NavigationPlanCache<String> routes = new NavigationPlanCache<>(256);
+        routes.put("gate to tower", revision, plan);
 
-            SharedMeshPursuit pursuit =
-                    mesh.pursue(mob, target, worldRevision, tick);
-            pursuit.tick(worldRevision, tick);
-            NavigationState state = pursuit.state();
-            pursuit.close();
-
-            SharedMeshStatus status = mesh.status();
-            boolean full = status.regionsExhausted();
-            mesh.tick(tick);
-        }
+        routes.get("gate to tower", revision, guard.getPosition(), 0.5)
+                .ifPresent(controller::follow);
     }
 
-    /** Wiki, "Start here": listeners, block watching, debug render. */
-    static void callbacksAndExtras(NavigationSystem navigation, Entity mob,
-                                   net.minestom.server.instance.Instance instance) {
-        navigation.eventNode()
-                .addListener(NavigationCompletedEvent.class,
-                        e -> onArrived(e.getEntity()))
-                .addListener(NavigationStuckEvent.class,
-                        e -> unwedge(e.getEntity()))
-                .addListener(RouteReplanEvent.class,
-                        e -> log(e.reason()));
-
-        navigation.watchBlockChanges(instance);
-
-        PathDebugRenderer renderer = new PathDebugRenderer();
-        renderer.render(navigation.controller(mob));
+    /** Running at Scale. */
+    static void metrics(NavigationSystem navigation, NavigationMetricsSnapshot before) {
+        NavigationMetricsSnapshot after = navigation.metrics();
+        double seconds = after.elapsedSecondsSince(before);
+        double perSecond = (after.searches().completed() - before.searches().completed()) / seconds;
+        long slowest = after.latency().since(before.latency()).p99Micros();
     }
 
-    private static void log(RouteReplanEvent.Reason reason) {
+    /** Shared Mesh. */
+    static void sharedMesh(Entity mob, Entity player, Instance instance) {
+        NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .sharedMesh(SharedMeshPolicy.DEFAULT)
+                .build());
+
+        SharedMeshPursuit pursuit = navigation.sharedMesh().pursue(mob, player);
+
+        navigation.sharedMesh().worldChanged(instance);
+
+        SharedMeshPolicy policy = SharedMeshPolicy.builder().maximumRegions(256).build();
+        boolean tooVaried = navigation.sharedMesh().status().regionsExhausted();
     }
 
-    private static void onArrived(Entity mob) {
+    private static void log(Entity mob, RouteReplanEvent.Reason reason) {
+    }
+
+    private static void arrived(Entity mob) {
     }
 
     private static void chooseAnotherGoal(Entity mob) {
     }
 
-    private static void unwedge(Entity mob) {
+    private static void teleportHome(Entity mob) {
+    }
+
+    private static void walkTo(Point position) {
     }
 }

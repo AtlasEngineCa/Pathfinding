@@ -1,8 +1,7 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
@@ -13,7 +12,6 @@ import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
@@ -941,9 +939,8 @@ class MinestomNavigationE2ETest {
             EntityNavigationController controller =
                     TestWorlds.builtinController(mob, service, 0.16);
             mob.controller = controller;
-            controller.moveTo(new Pos(6.5, 40, 0.5),
-                    NavigationModifiers.builder()
-                            .blockManipulation(capabilities).build());
+            controller.moveTo(new Pos(6.5, 40, 0.5), MoveOptions.of(NavigationModifiers.builder()
+                            .blockManipulation(capabilities).build()));
 
             runUntilFinished(env, controller, 600);
 
@@ -1006,11 +1003,10 @@ class MinestomNavigationE2ETest {
             EntityNavigationController controller =
                     TestWorlds.builtinController(zombie, service, 0.18);
             zombie.controller = controller;
-            controller.moveTo(new Pos(5.5, 40, 0.5),
-                    NavigationModifiers.builder()
+            controller.moveTo(new Pos(5.5, 40, 0.5), MoveOptions.of(NavigationModifiers.builder()
                             .canOpenDoors(true)
                             .canPassDoors(true)
-                            .build());
+                            .build()));
 
             runUntilFinished(env, controller, 600);
 
@@ -1079,8 +1075,7 @@ class MinestomNavigationE2ETest {
         try (AsyncEntityPathfindingService service =
                      new AsyncEntityPathfindingService(1, 8)) {
             ControlledCreature spider = spawn(instance, EntityType.SPIDER, new Pos(0.5, 40, 0.5));
-            NavigationProfile profile = BuiltinNavigationProfiles
-                    .forEntityType(EntityType.SPIDER);
+            NavigationProfile profile = NavigationProfile.of(EntityType.SPIDER);
             EntityNavigationController controller =
                     TestWorlds.controller(
                             spider, service, profile, 0.15);
@@ -1139,7 +1134,7 @@ class MinestomNavigationE2ETest {
             NavigationRequest proofRequest = NavigationRequest.builder(
                             instance, mob.getPosition(), new Pos(0.5, 48, 0.5),
                             mob.getBoundingBox(),
-                            BuiltinNavigationProfiles.forEntity(mob))
+                            NavigationProfile.of(mob))
                     .maxPathLength(128).nodeSearchRange(128)
                     .maxVisitedMultiplier(8).build();
             PathResult proof = new EntityPathfinder().findPath(
@@ -1189,11 +1184,10 @@ class MinestomNavigationE2ETest {
             instance.setBlock(1, y, -1, Block.STONE);
             instance.setBlock(1, y, 1, Block.STONE);
         }
-        NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile base = NavigationProfile.of(
                 EntityType.ZOMBIE);
-        NavigationProfile climbing = base.withGroundCapabilities(
-                base.groundCapabilities().withClimbables(
-                        ClimbableCapabilities.STANDARD));
+        NavigationProfile climbing = base.toBuilder().climbables(
+                        ClimbableCapabilities.STANDARD).build();
 
         try (AsyncEntityPathfindingService service =
                      new AsyncEntityPathfindingService(1, 8)) {
@@ -1229,12 +1223,10 @@ class MinestomNavigationE2ETest {
                             + mob.getPosition());
             emit("opt-in-ladder-ascent", mob, controller);
 
-            GroundCapabilities descentCapabilities = GroundCapabilities.builder()
+            NavigationProfile descending = base.toBuilder()
                     .maxFallDistance(1)
                     .climbables(ClimbableCapabilities.STANDARD)
                     .build();
-            NavigationProfile descending =
-                    base.withGroundCapabilities(descentCapabilities);
             ControlledCreature descendingMob = spawn(
                     instance, EntityType.ZOMBIE, new Pos(2.5, 45, 0.5));
             EntityNavigationController descendingController =
@@ -1299,11 +1291,10 @@ class MinestomNavigationE2ETest {
             }
             instance.setBlock(2, 44, 0, Block.STONE);
             instance.setBlock(3, 44, 0, Block.STONE);
-            NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+            NavigationProfile base = NavigationProfile.of(
                     EntityType.ZOMBIE);
-            NavigationProfile climbing = base.withGroundCapabilities(
-                    base.groundCapabilities().withClimbables(
-                            ClimbableCapabilities.STANDARD));
+            NavigationProfile climbing = base.toBuilder().climbables(
+                            ClimbableCapabilities.STANDARD).build();
 
             try (AsyncEntityPathfindingService service =
                          new AsyncEntityPathfindingService(1, 8)) {
@@ -1346,8 +1337,7 @@ class MinestomNavigationE2ETest {
             EntityNavigationController controller =
                     TestWorlds.builtinController(mob, service, 0.18);
             mob.controller = controller;
-            controller.moveTo(new Pos(8.5, 40, 0.5),
-                    NavigationModifiers.builder().avoidSun(true).build());
+            controller.moveTo(new Pos(8.5, 40, 0.5), MoveOptions.of(NavigationModifiers.builder().avoidSun(true).build()));
 
             runUntilFinished(env, controller, 800);
 
@@ -1376,13 +1366,12 @@ class MinestomNavigationE2ETest {
 
     private static NavigationProfile jumpProfile(double distance) {
         NavigationProfile base =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
-        return base.withGroundCapabilities(
-                base.groundCapabilities().withPlatformJump(
+                NavigationProfile.of(EntityType.ZOMBIE);
+        return base.toBuilder().platformJump(
                         PlatformJumpCapabilities.builder()
                                 .maxHorizontalDistance(distance)
                                 .apexClearance(1)
-                                .build()));
+                                .build()).build();
     }
 
     private static void runUntilFinished(Env env, EntityNavigationController controller,

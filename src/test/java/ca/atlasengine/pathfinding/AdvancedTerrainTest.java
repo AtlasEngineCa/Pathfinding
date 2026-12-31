@@ -1,10 +1,9 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.instance.block.Block;
@@ -54,8 +53,8 @@ class AdvancedTerrainTest {
 
     private PathResult find(TestWorld world, Pos start, Pos goal,
                             BoundingBox box, double maxLength) {
-        return GroundSearches.find(world, start, goal, box, MobTraversalProfile.DEFAULT, maxLength,
-                8, GroundCapabilities.STANDARD, SearchControl.NONE);
+        return GroundSearches.find(world, start, goal, box, NavigationProfile.DEFAULT, maxLength,
+                8, NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     private static TestWorld flat(int radius) {

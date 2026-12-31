@@ -4,10 +4,12 @@ import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.Footprint;
 import ca.atlasengine.pathfinding.internal.LoadedBlocks;
+import ca.atlasengine.pathfinding.internal.influence.Influences;
+import ca.atlasengine.pathfinding.internal.terrain.MemoizedTerrainClassification;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
@@ -29,7 +31,7 @@ public abstract class SpatialNodeEvaluator extends NodeEvaluator {
     final Block.Getter boundedBlocks;
     private final int lowestAnchor, highestAnchor;
     /** Search-scoped, so one search classifies under one set of answers. */
-    final MobTraversalProfile mobProfile;
+    final NavigationProfile mobProfile;
     final List<NavigationInfluence> influences;
     final CoordinateNodeMap nodes;
 
@@ -45,8 +47,8 @@ public abstract class SpatialNodeEvaluator extends NodeEvaluator {
         width = Footprint.width(box);
         height = Footprint.height(box);
         depth = Footprint.depth(box);
-        this.mobProfile = request.profile().mobProfile().withMemoizedClassification();
-        this.influences = NavigationInfluence.forSearch(request.influences());
+        this.mobProfile = MemoizedTerrainClassification.memoizing(request.profile());
+        this.influences = Influences.forSearch(request.influences());
         int estimated = Math.max(256, (int) Math.min(4096.0,
                 request.start().distance(request.target()) * 8.0));
         this.nodes = new CoordinateNodeMap(estimated);
@@ -111,7 +113,7 @@ public abstract class SpatialNodeEvaluator extends NodeEvaluator {
             if (result.blocked()) return result;
             cost += result.costDelta();
         }
-        return cost == 0 ? InfluenceResult.NONE : InfluenceResult.penalty(cost, "combined_influences");
+        return cost == 0 ? InfluenceResult.NONE : InfluenceResult.penalty(cost);
     }
 
     float malusAt(Point point) {

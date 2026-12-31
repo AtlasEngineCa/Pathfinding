@@ -1,8 +1,5 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.NavigationPlanCache;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathStatus;
@@ -44,7 +41,7 @@ class CachedPlanReplayTest {
             ControlledCreature zombie = spawn(
                     instance, EntityType.ZOMBIE, HOME);
             NavigationProfile profile =
-                    BuiltinNavigationProfiles.forEntity(zombie);
+                    NavigationProfile.of(zombie);
             EntityNavigationController controller =
                     TestWorlds.controller(
                             zombie, service, profile, 0.18);

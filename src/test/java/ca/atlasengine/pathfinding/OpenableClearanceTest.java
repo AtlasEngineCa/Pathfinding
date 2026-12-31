@@ -1,7 +1,7 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.internal.movement.ClimbMovementExecutor;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -10,8 +10,6 @@ import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
@@ -163,12 +161,11 @@ class OpenableClearanceTest {
         for (int x = 1; x <= 8; x++) world.set(x, 1, 0, Block.STONE);
         world.set(0, 2, 0, CLOSED_TRAPDOOR);
         NavigationProfile shut = profile(EntityType.ZOMBIE);
-        shut = shut.withMobProfile(MobTraversalProfile.builder("shut")
-                .from(shut.mobProfile())
+        shut = shut.toBuilder()
                 .blockManipulation(BlockManipulationCapabilities.of(
                         OpenableBlockFamily.TRAPDOOR))
                 .canPassDoors(false)
-                .build());
+                .build();
 
         PathResult result = find(world, shut, MOB,
                 new Pos(0.5, 1, 0.5), new Pos(4.5, 2, 0.5));
@@ -186,21 +183,20 @@ class OpenableClearanceTest {
     }
 
     private static NavigationProfile profile(EntityType type) {
-        return BuiltinNavigationProfiles.forEntityType(type);
+        return NavigationProfile.of(type);
     }
 
     private static NavigationProfile manipulating(
             OpenableBlockFamily... families) {
         NavigationProfile base = profile(EntityType.ZOMBIE);
-        return base.withMobProfile(MobTraversalProfile.builder("manipulator")
-                .from(base.mobProfile())
+        return base.toBuilder()
                 .blockManipulation(BlockManipulationCapabilities.of(families))
-                .build());
+                .build();
     }
 
     private static NavigationProfile climbing(NavigationProfile profile) {
-        return profile.withGroundCapabilities(profile.groundCapabilities()
-                .withClimbables(ClimbableCapabilities.STANDARD));
+        return profile
+                .toBuilder().climbables(ClimbableCapabilities.STANDARD).build();
     }
 
     private static TestWorld corridor(int minX, int maxX) {

@@ -1,13 +1,11 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -77,8 +75,7 @@ public class LiveInstanceBenchmark {
         Block.Getter blocks = reads.equals("opaque") ? instance::getBlock : instance;
         Pos start = new Pos(0.5, 64, 0.5);
         Pos target = new Pos(LENGTH + 0.5, 64, 0.5);
-        NavigationProfile walking = NavigationProfile.builder(
-                        NavigationMode.GROUND, MobTraversalProfile.DEFAULT, GroundCapabilities.STANDARD)
+        NavigationProfile walking = NavigationProfile.builder()
                 .pathToTargetsBelowSurface(true)
                 .build();
         ground = NavigationRequest.builder(blocks, start, target, new BoundingBox(0.6, 1.8, 0.6), walking)
@@ -86,7 +83,7 @@ public class LiveInstanceBenchmark {
                 .maxVisitedMultiplier(8)
                 .build();
         flying = NavigationRequest.builder(blocks, start.add(0, 2, 0), target.add(0, 2, 0),
-                        new BoundingBox(0.9, 0.9, 0.9), walking.withNavigationType(NavigationMode.FLYING))
+                        new BoundingBox(0.9, 0.9, 0.9), walking.toBuilder().mode(NavigationMode.FLYING).build())
                 .maxPathLength(400)
                 .maxVisitedMultiplier(8)
                 .build();

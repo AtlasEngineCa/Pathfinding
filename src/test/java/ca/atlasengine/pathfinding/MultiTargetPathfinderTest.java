@@ -1,7 +1,6 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
@@ -34,7 +33,7 @@ class MultiTargetPathfinderTest {
         TestWorld world = new TestWorld().floor(
                 -3, 12, -3, 3, 0, Block.STONE);
         NavigationProfile zombie =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         NavigationRequest request = NavigationRequest.builder(
                         world, new Pos(0.5, 1, 0.5),
                         new Pos(99.5, 1, 0.5), ZOMBIE_BOX, zombie)
@@ -57,7 +56,7 @@ class MultiTargetPathfinderTest {
         NavigationRequest request = NavigationRequest.builder(
                         new TestWorld(), new Vec(0.5, 0.5, 0.5),
                         new Vec(99.5, 0.5, 0.5), SMALL_FLYER,
-                        BuiltinNavigationProfiles.forEntityType(EntityType.BEE))
+                        NavigationProfile.of(EntityType.BEE))
                 .maxPathLength(20)
                 .build();
 
@@ -85,7 +84,7 @@ class MultiTargetPathfinderTest {
                         world, new Vec(0.5, 0.5, 0.5),
                         new Vec(99.5, 0.5, 0.5),
                         new BoundingBox(0.5, 0.3, 0.5),
-                        BuiltinNavigationProfiles.forEntityType(EntityType.COD))
+                        NavigationProfile.of(EntityType.COD))
                 .maxPathLength(20)
                 .build();
 
@@ -107,7 +106,7 @@ class MultiTargetPathfinderTest {
                         world, new Pos(0.5, 1, 0.5),
                         new Pos(99.5, 1, 0.5),
                         new BoundingBox(0.5, 0.5, 0.5),
-                        BuiltinNavigationProfiles.forEntityType(
+                        NavigationProfile.of(
                                 EntityType.FROG))
                 .maxPathLength(20)
                 .build();
@@ -131,8 +130,8 @@ class MultiTargetPathfinderTest {
         };
         Vec left = new Vec(-8.9, 250, 0.1), right = new Vec(9.1, 250, 0.1);
         NavigationRequest request = NavigationRequest.builder(world, new Pos(0.5, 1, 0.5),
-                left, ZOMBIE_BOX, BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE)
-                        .withPathToTargetsBelowSurface(false)).build();
+                left, ZOMBIE_BOX, NavigationProfile.of(EntityType.ZOMBIE)
+                        .toBuilder().pathToTargetsBelowSurface(false).build()).build();
         EntityPathfinder finder = new EntityPathfinder();
         PathResult expected = finder.findPathToAny(request, List.of(left, right), SearchControl.NONE);
         assertTrue(expected.found());
@@ -154,7 +153,7 @@ class MultiTargetPathfinderTest {
             world.column(2, z, 1, 3, Block.STONE);
         }
         NavigationProfile zombie =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         NavigationRequest request = NavigationRequest.builder(
                         world, new Pos(0.5, 1, 0.5),
                         new Pos(99.5, 1, 0.5), ZOMBIE_BOX, zombie)
@@ -181,13 +180,13 @@ class MultiTargetPathfinderTest {
         Vec target = new Vec(2, 2, 2);
         NavigationRequest request = NavigationRequest.builder(new TestWorld(),
                         Vec.ZERO, target, SMALL_FLYER,
-                        BuiltinNavigationProfiles.forEntityType(EntityType.BEE))
+                        NavigationProfile.of(EntityType.BEE))
                 .reachRange(2)
                 .influences(List.of((world, point, box) -> {
                     if (point.blockZ() == 0) return InfluenceResult.NONE;
                     if (point.blockX() <= 1 && point.blockY() <= 1)
-                        return InfluenceResult.penalty(100, "costly corner");
-                    return InfluenceResult.forbidden("outside corridor");
+                        return InfluenceResult.penalty(100);
+                    return InfluenceResult.forbidden();
                 })).build();
 
         // (1,1,1) is closer in Euclidean distance, but outside the reach radius.
@@ -203,7 +202,7 @@ class MultiTargetPathfinderTest {
     void distantTargetCannotOverflowArrivalDistance() {
         NavigationRequest request = NavigationRequest.builder(new TestWorld(), Vec.ZERO,
                         new Vec(1_500_000_000, 0, 1_500_000_000), SMALL_FLYER,
-                        BuiltinNavigationProfiles.forEntityType(EntityType.BEE))
+                        NavigationProfile.of(EntityType.BEE))
                 .maxPathLength(2).build();
         assertEquals(PathStatus.PARTIAL, new EntityPathfinder().findPath(request, SearchControl.NONE).status());
     }
@@ -213,7 +212,7 @@ class MultiTargetPathfinderTest {
         NavigationRequest request = NavigationRequest.builder(
                         new TestWorld(), new Vec(0.5, 0.5, 0.5),
                         new Vec(1.5, 0.5, 0.5), SMALL_FLYER,
-                        BuiltinNavigationProfiles.forEntityType(EntityType.BEE))
+                        NavigationProfile.of(EntityType.BEE))
                 .maxPathLength(8)
                 .build();
 

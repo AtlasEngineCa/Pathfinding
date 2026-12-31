@@ -1,12 +1,12 @@
 package ca.atlasengine.pathfinding.internal.search;
 
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.instance.block.Block;
@@ -26,7 +26,7 @@ public final class GroundNodePathfinder {
     public static PathResult find(NavigationRequest request, List<? extends Point> targets,
                                   int maxVisited, SearchControl control) {
         if (!NodeEvaluator.startFitsBuildHeight(request)) return PathResult.INVALID_REQUEST;
-        MobTraversalProfile profile = snapshotRailState(request);
+        NavigationProfile profile = snapshotRailState(request);
         GroundNodeEvaluator evaluator;
         if (request.profile().mode() == NavigationMode.AMPHIBIOUS) {
             evaluator = new AmphibiousNodeEvaluator(request, profile, control);
@@ -90,10 +90,10 @@ public final class GroundNodePathfinder {
         return new Vec(x, y, z);
     }
 
-    private static MobTraversalProfile snapshotRailState(NavigationRequest request) {
-        MobTraversalProfile profile = request.profile().mobProfile();
+    private static NavigationProfile snapshotRailState(NavigationRequest request) {
+        NavigationProfile profile = request.profile();
         if (profile.currentlyOnRail()) return profile;
         if (!BlockTraversalData.isRailAt(request.blocks(), request.start())) return profile;
-        return MobTraversalProfile.builder(profile.name() + "_on_rail").from(profile).currentlyOnRail(true).build();
+        return profile.toBuilder().currentlyOnRail(true).build();
     }
 }

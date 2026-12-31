@@ -1,8 +1,6 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -10,7 +8,6 @@ import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
@@ -154,9 +151,7 @@ public class PathfindingBenchmark {
      */
     static NavigationRequest groundRequest(World world, Pos start, Pos target,
                                            BoundingBox box, double maxLength) {
-        NavigationProfile ground = NavigationProfile.builder(
-                        NavigationMode.GROUND, MobTraversalProfile.DEFAULT,
-                        GroundCapabilities.STANDARD)
+        NavigationProfile ground = NavigationProfile.builder()
                 .pathToTargetsBelowSurface(true)
                 .build();
         return NavigationRequest.builder(world, start, target, box, ground)
@@ -251,8 +246,7 @@ public class PathfindingBenchmark {
                     }
                 }
             }
-            NavigationProfile profile = NavigationProfile.builder(NavigationMode.GROUND,
-                    MobTraversalProfile.DEFAULT, GroundCapabilities.STANDARD).build();
+            NavigationProfile profile = NavigationProfile.builder().build();
             request = NavigationRequest.builder(
                             world, start, targetPosition, box, profile)
                     .maxPathLength(400)
@@ -286,8 +280,7 @@ public class PathfindingBenchmark {
                     for (int z = -3; z <= 3; z++) world.set(x, y, z, Block.STONE);
                 }
             }
-            NavigationProfile profile = NavigationProfile.builder(NavigationMode.FLYING,
-                    MobTraversalProfile.DEFAULT, GroundCapabilities.STANDARD).build();
+            NavigationProfile profile = NavigationProfile.builder().mode(NavigationMode.FLYING).build();
             request = NavigationRequest.builder(world,
                             new Vec(0.5, 0.5, 0.5), target,
                             new BoundingBox(extent, extent, extent), profile)
@@ -315,12 +308,10 @@ public class PathfindingBenchmark {
                 world.set(1, y, 0, ladder);
                 world.set(2, y, 0, Block.STONE);
             }
-            NavigationProfile base = BuiltinNavigationProfiles
-                    .forEntityType(
+            NavigationProfile base = NavigationProfile.of(
                     EntityType.ZOMBIE);
-            NavigationProfile climbing = base.withGroundCapabilities(
-                    base.groundCapabilities().withClimbables(
-                            ClimbableCapabilities.STANDARD));
+            NavigationProfile climbing = base.toBuilder().climbables(
+                            ClimbableCapabilities.STANDARD).build();
             request = NavigationRequest.builder(world,
                             new Pos(0.5, 1, 0.5),
                             new Pos(1.5, 33, 0.5),

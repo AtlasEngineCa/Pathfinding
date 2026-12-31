@@ -107,10 +107,10 @@ class FollowerFuzzTest {
         EntityCreature mob = TestWorlds.spawn(instance, fuzzCase.mob(), fuzzCase.start());
         try (var controller = TestWorlds.builtinController(mob, service, 0.15)) {
             if (fuzzCase.opensEverything()) {
-                controller.moveTo(fuzzCase.goal(), NavigationModifiers.builder()
+                controller.moveTo(fuzzCase.goal(), MoveOptions.of(NavigationModifiers.builder()
                         .blockManipulation(BlockManipulationCapabilities.of(OpenableBlockFamily.values()))
                         .canPassDoors(true)
-                        .build());
+                        .build()));
             } else {
                 controller.moveTo(fuzzCase.goal());
             }

@@ -1,6 +1,6 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
@@ -40,7 +40,7 @@ import java.util.function.BooleanSupplier;
  * state, so a caller that has observed the future has already observed the
  * counter.</p>
  */
-public final class AsyncEntityPathfindingService implements AutoCloseable {
+final class AsyncEntityPathfindingService implements AutoCloseable {
     private final EntityPathfinder pathfinding = new EntityPathfinder();
     private final ThreadPoolExecutor executor;
     private final NavigationMetrics metrics;

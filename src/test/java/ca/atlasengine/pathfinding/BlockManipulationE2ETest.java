@@ -1,12 +1,10 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.internal.movement.BlockManipulator;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -55,11 +53,10 @@ class BlockManipulationE2ETest {
             EntityNavigationController controller =
                     TestWorlds.builtinController(zombie, service, 0.18);
             zombie.controller = controller;
-            controller.moveTo(new Pos(5.5, SURFACE, 0.5),
-                    NavigationModifiers.builder()
+            controller.moveTo(new Pos(5.5, SURFACE, 0.5), MoveOptions.of(NavigationModifiers.builder()
                             .blockManipulation(BlockManipulationCapabilities.of(
                                     OpenableBlockFamily.FENCE_GATE))
-                            .build());
+                            .build()));
 
             runUntilFinished(env, controller, 600);
 
@@ -229,7 +226,7 @@ class BlockManipulationE2ETest {
     private static void sweep(Instance instance, int z,
                               BlockManipulationCapabilities capabilities) {
         BlockManipulator manipulator = new BlockManipulator();
-        MobTraversalProfile profile = MobTraversalProfile.builder("sweeper")
+        NavigationProfile profile = NavigationProfile.builder()
                 .blockManipulation(capabilities)
                 .build();
         for (int x = 0; x <= 4; x++) {
@@ -260,17 +257,16 @@ class BlockManipulationE2ETest {
 
     private static NavigationProfile zombieProfile(
             BlockManipulationCapabilities capabilities) {
-        NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile base = NavigationProfile.of(
                 EntityType.ZOMBIE);
-        return base.withMobProfile(MobTraversalProfile.builder("manipulator")
-                .from(base.mobProfile())
+        return base.toBuilder()
                 .blockManipulation(capabilities)
-                .build());
+                .build();
     }
 
     private static NavigationProfile climbing(NavigationProfile profile) {
-        return profile.withGroundCapabilities(profile.groundCapabilities()
-                .withClimbables(ClimbableCapabilities.STANDARD));
+        return profile
+                .toBuilder().climbables(ClimbableCapabilities.STANDARD).build();
     }
 
     private static String open(Instance instance, int x, int y) {

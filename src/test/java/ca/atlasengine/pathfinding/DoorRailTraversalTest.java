@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
@@ -8,7 +7,6 @@ import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
@@ -127,7 +125,7 @@ class DoorRailTraversalTest {
     }
 
     private PathResult find(TestWorld world, EntityType type, Pos start) {
-        return find(world, BuiltinNavigationProfiles.forEntityType(type), start);
+        return find(world, NavigationProfile.of(type), start);
     }
 
     private PathResult find(TestWorld world, NavigationProfile profile,
@@ -140,27 +138,25 @@ class DoorRailTraversalTest {
     }
 
     private static NavigationProfile zombie() {
-        return BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+        return NavigationProfile.of(EntityType.ZOMBIE);
     }
 
     private static NavigationProfile manipulating(
             BlockManipulationCapabilities capabilities) {
         NavigationProfile base = zombie();
-        return base.withMobProfile(MobTraversalProfile.builder("manipulator")
-                .from(base.mobProfile())
+        return base.toBuilder()
                 .blockManipulation(capabilities)
-                .build());
+                .build();
     }
 
     /** A closed trapdoor is otherwise a free-to-enter thin slab. */
     private static NavigationProfile trapdoorAverse(
             BlockManipulationCapabilities capabilities) {
         NavigationProfile base = zombie();
-        return base.withMobProfile(MobTraversalProfile.builder("trapdoor_averse")
-                .from(base.mobProfile())
-                .malus(TerrainType.TRAPDOOR, -1)
+        return base.toBuilder()
+                .terrainCost(TerrainType.TRAPDOOR, -1)
                 .blockManipulation(capabilities)
-                .build());
+                .build();
     }
 
     /**

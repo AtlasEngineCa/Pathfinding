@@ -1,6 +1,6 @@
 package ca.atlasengine.pathfinding.internal;
 
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 
 /** Converts observed search latency into the tick clock followers run on. */
 public final class SearchLatency {

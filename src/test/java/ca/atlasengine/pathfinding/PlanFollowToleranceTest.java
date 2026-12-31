@@ -1,12 +1,14 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.event.NavigationCancelledEvent;
-import net.minestom.server.collision.BoundingBox;
-import net.minestom.server.coordinate.Vec;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
+import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
+import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
@@ -50,8 +52,8 @@ class PlanFollowToleranceTest {
                     "this fixture must exercise the floor, not the width");
             EntityNavigationController controller = controller(zombie, service);
 
-            assertRefused(controller, zombie, 1.5 + MARGIN);
-            assertFollowed(controller, zombie, 1.5 - MARGIN);
+            assertRefused(controller, service, zombie, 1.5 + MARGIN);
+            assertFollowed(controller, service, zombie, 1.5 - MARGIN);
         }
     }
 
@@ -66,8 +68,8 @@ class PlanFollowToleranceTest {
                     "this fixture must exercise the width, not the floor");
             EntityNavigationController controller = controller(ravager, service);
 
-            assertRefused(controller, ravager, width + MARGIN);
-            assertFollowed(controller, ravager, width - MARGIN);
+            assertRefused(controller, service, ravager, width + MARGIN);
+            assertFollowed(controller, service, ravager, width - MARGIN);
         }
     }
 
@@ -103,8 +105,8 @@ class PlanFollowToleranceTest {
         Instance instance = PursuitHarness.loadedGatedFlatInstance(env, gate);
         buildTwoDoorways(instance);
         var mob = spawn(instance, EntityType.ZOMBIE, new Pos(1, 40, 1));
-        try (var system = NavigationSystem.builder().parallelism(1).build();
-             var controller = system.controller(mob)) {
+        try (var system = NavigationSystem.create(NavigationConfig.builder().parallelism(1).build());
+             var controller = system.controller(mob, TestWorlds.MANUAL)) {
             Pos goal = new Pos(11, 40, 1);
             controller.moveTo(goal);
             if (!pending) {
@@ -150,8 +152,8 @@ class PlanFollowToleranceTest {
         buildTwoDoorways(instance);
         var actor = spawn(instance, EntityType.ZOMBIE, HOME);
         var target = spawn(instance, EntityType.ARMOR_STAND, HOME.add(11, 0, 0));
-        try (var system = NavigationSystem.builder().parallelism(1).build();
-             var pursuit = system.sharedMesh().pursue(actor, target, 1, 0)) {
+        try (var system = NavigationSystem.create(NavigationConfig.builder().parallelism(1).build());
+             var pursuit = new SharedMeshPursuit(system, actor, target, 1, 0, MoveOptions.DEFAULT)) {
             var cancellations = new ArrayList<NavigationCancelledEvent>();
             system.eventNode().addListener(NavigationCancelledEvent.class, cancellations::add);
             if (!pending) {
@@ -189,8 +191,8 @@ class PlanFollowToleranceTest {
         }
         var mob = spawn(instance, EntityType.ZOMBIE, HOME);
         mob.setBoundingBox(1.8, 1.8, 1.8);
-        try (var system = NavigationSystem.builder().parallelism(1).build();
-             var controller = system.controller(mob)) {
+        try (var system = NavigationSystem.create(NavigationConfig.builder().parallelism(1).build());
+             var controller = system.controller(mob, TestWorlds.MANUAL)) {
             Pos goal = HOME.add(10, 0, 0);
             controller.moveTo(goal);
             for (int tick = 0; tick < 600 && !controller.targetUnreachable(); tick++) {
@@ -211,32 +213,32 @@ class PlanFollowToleranceTest {
     }
 
     private static void assertRefused(EntityNavigationController controller,
-                                      Entity entity, double drift) {
+                                      AsyncEntityPathfindingService service, Entity entity, double drift) {
         NavigationPlan plan = driftedPlan(entity, drift);
         NavigationState before = controller.state();
         List<PathNode> route = controller.nodes();
-        long stale = controller.metrics().snapshot().stalePlans();
+        long stale = service.metrics().snapshot().stalePlans();
 
         IllegalArgumentException refusal = assertThrows(
                 IllegalArgumentException.class, () -> controller.follow(plan));
 
         assertEquals("entity is too far from plan start", refusal.getMessage());
-        assertEquals(stale + 1, controller.metrics().snapshot().stalePlans(),
+        assertEquals(stale + 1, service.metrics().snapshot().stalePlans(),
                 "a refused plan must be counted exactly once");
         assertEquals(before, controller.state());
         assertEquals(route, controller.nodes());
     }
 
     private static void assertFollowed(EntityNavigationController controller,
-                                       Entity entity, double drift) {
+                                       AsyncEntityPathfindingService service, Entity entity, double drift) {
         NavigationPlan plan = driftedPlan(entity, drift);
-        long stale = controller.metrics().snapshot().stalePlans();
+        long stale = service.metrics().snapshot().stalePlans();
 
         controller.follow(plan);
 
         assertEquals(NavigationState.FOLLOWING, controller.state());
         assertEquals(plan.nodes(), controller.nodes());
-        assertEquals(stale, controller.metrics().snapshot().stalePlans(),
+        assertEquals(stale, service.metrics().snapshot().stalePlans(),
                 "an accepted plan must not be counted stale");
     }
 
@@ -247,10 +249,8 @@ class PlanFollowToleranceTest {
     private static NavigationPlan driftedPlan(Entity entity, double drift) {
         entity.teleport(HOME).join();
         Pos target = HOME.withX(HOME.x() + 6);
-        NavigationPlan plan = new NavigationPlan(HOME, target,
-                entity.getBoundingBox(),
-                BuiltinNavigationProfiles.forEntity(entity), PathStatus.FOUND,
-                List.of(node(HOME), node(target)), 2, 8, List.of());
+        NavigationPlan plan = new NavigationPlan(HOME, target, entity.getBoundingBox(), NavigationProfile.of(entity),
+                new PathResult(PathStatus.FOUND, List.of(node(HOME), node(target)), 2, 8, List.of(), PathStop.REACHED));
         entity.teleport(HOME.withZ(HOME.z() + drift)).join();
         assertEquals(drift, entity.getPosition().distance(plan.start()), 1.0e-9,
                 "the fixture must place the entity exactly where it intends");
@@ -266,7 +266,7 @@ class PlanFollowToleranceTest {
     private static EntityNavigationController controller(
             Entity entity, AsyncEntityPathfindingService service) {
         return TestWorlds.controller(entity, service,
-                BuiltinNavigationProfiles.forEntity(entity), 0.18);
+                NavigationProfile.of(entity), 0.18);
     }
 
     private static EntityCreature spawn(

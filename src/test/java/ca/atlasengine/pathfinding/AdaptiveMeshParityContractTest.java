@@ -1,20 +1,18 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshHandle;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
+import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.internal.adaptive.NavigationPlanParity;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshCoordinator;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshHandle;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
@@ -320,8 +318,7 @@ class AdaptiveMeshParityContractTest {
         assertEquals(individual, replayed,
                 "a plan must not drop the costs of the search it carries");
         for (PathNode node : replayed.nodes()) {
-            assertNotNull(replayed.costAt(
-                            node.graphX(), node.graphY(), node.graphZ()),
+            assertNotNull(TestWorlds.costAt(replayed, node.graphX(), node.graphY(), node.graphZ()),
                     () -> "unpriced route cell " + node);
         }
     }
@@ -338,20 +335,19 @@ class AdaptiveMeshParityContractTest {
                         world, new Pos(0.5, 1, 0.5), new Pos(6.5, 1, 0.5),
                         BOX, profile(EntityType.ZOMBIE))
                 .maxPathLength(64).nodeSearchRange(64).maxVisitedMultiplier(8)
-                .influences(List.of(new NavigationZoneInfluence(
-                        new Vec(2, 0, -1), new Vec(4, 3, 1), false, 6, "toll")))
+                .influences(List.of(new NavigationZoneInfluence(new NavigationArea(new Vec(2, 0, -1), new Vec(4, 3, 1)), false, 6)))
                 .build();
         PathResult individual = new EntityPathfinder().findPath(
                 request, SearchControl.NONE);
-        assertEquals(6, individual.costAt(2, 1, 0).malus(),
+        assertEquals(6, TestWorlds.costAt(individual, 2, 1, 0).extraCost(),
                 "the fixture must charge an observable toll");
 
         NavigationPlan shared = assertRealReplay(
                 request, Set.of(PathNode.Movement.WALK));
         assertEquals(individual.nodeCosts(), shared.result().nodeCosts(),
                 "the mesh dropped or reordered the costs it decomposed");
-        assertEquals(6, shared.result().costAt(2, 1, 0).malus());
-        assertEquals(6, shared.result().costAt(3, 1, 0).malus());
+        assertEquals(6, TestWorlds.costAt(shared.result(), 2, 1, 0).extraCost());
+        assertEquals(6, TestWorlds.costAt(shared.result(), 3, 1, 0).extraCost());
     }
 
     private static NavigationRequest request(
@@ -391,38 +387,35 @@ class AdaptiveMeshParityContractTest {
         }
         Pos target = new Pos(movements.length - 0.5,
                 nodes.getLast().y(), 0.5);
-        return new Fixture(name, new NavigationPlan(
-                start, target, BOX, profile, PathStatus.FOUND,
-                nodes, nodes.size(), nodes.size() * 8, List.of()));
+        return new Fixture(name, new NavigationPlan(start, target, BOX, profile,
+                new PathResult(PathStatus.FOUND, nodes, nodes.size(), nodes.size() * 8, List.of(), PathStop.REACHED)));
     }
 
     private static NavigationProfile profile(EntityType type) {
-        return BuiltinNavigationProfiles.forEntityType(type);
+        return NavigationProfile.of(type);
     }
 
     private static NavigationProfile climbingProfile() {
         NavigationProfile base = profile(EntityType.ZOMBIE);
-        return base.withGroundCapabilities(base.groundCapabilities()
-                .withClimbables(ClimbableCapabilities.STANDARD));
+        return base
+                .toBuilder().climbables(ClimbableCapabilities.STANDARD).build();
     }
 
     private static NavigationProfile jumpingProfile() {
         NavigationProfile base = profile(EntityType.ZOMBIE);
-        return base.withGroundCapabilities(base.groundCapabilities()
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        return base
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(3)
                         .maxRise(1)
                         .maxDrop(1)
                         .apexClearance(1)
-                        .build()));
+                        .build()).build();
     }
 
     private static NavigationPlan copy(
             NavigationPlan source, List<PathNode> nodes) {
-        return new NavigationPlan(
-                source.start(), source.target(), source.boundingBox(),
-                source.profile(), source.status(), nodes,
-                source.visitedNodes(), source.examinedNeighbors(), List.of());
+        return new NavigationPlan(source.start(), source.target(), source.boundingBox(), source.profile(),
+                new PathResult(source.status(), nodes, source.result().visitedNodes(), source.result().examinedNeighbors(), List.of(), source.status() == PathStatus.FOUND ? PathStop.REACHED : PathStop.NOT_SEARCHED));
     }
 
     private record Fixture(String name, NavigationPlan plan) {

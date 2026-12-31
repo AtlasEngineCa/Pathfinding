@@ -9,11 +9,13 @@ import ca.atlasengine.pathfinding.event.PathComputedEvent;
 import ca.atlasengine.pathfinding.event.PathShedEvent;
 import ca.atlasengine.pathfinding.event.RouteReplanEvent;
 import ca.atlasengine.pathfinding.event.TargetUnreachableEvent;
-import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.Footprint;
 import ca.atlasengine.pathfinding.internal.Points;
 import ca.atlasengine.pathfinding.internal.RouteLength;
 import ca.atlasengine.pathfinding.internal.SearchLatency;
+import ca.atlasengine.pathfinding.internal.influence.Influences;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.metrics.SpliceCounts;
 import ca.atlasengine.pathfinding.internal.movement.BlockManipulator;
 import ca.atlasengine.pathfinding.internal.movement.ClimbMovementExecutor;
 import ca.atlasengine.pathfinding.internal.movement.MovementContext;
@@ -27,9 +29,7 @@ import ca.atlasengine.pathfinding.internal.movement.RouteGeometry;
 import ca.atlasengine.pathfinding.internal.movement.RouteSplicer;
 import ca.atlasengine.pathfinding.internal.movement.VolumeMovementExecutor;
 import ca.atlasengine.pathfinding.internal.movement.WalkMovementExecutor;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.metrics.SpliceCounts;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
@@ -45,25 +45,30 @@ import net.minestom.server.entity.Entity;
 import net.minestom.server.instance.Instance;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.random.RandomGenerator;
 
 /**
- * Tick-thread adapter that applies asynchronous paths to a Minestom entity.
+ * Moves one mob. Tell it where to go; it does the rest as the mob ticks:
  *
- * <p>Call {@link #tick()} from the entity/instance tick thread. Worker threads
- * only read the immutable request and never mutate the entity.</p>
+ * <pre>{@code
+ * controller.moveTo(destination);      // go to a place
+ * controller.chase(player);            // or keep after an entity
+ * controller.stop();                   // or stand still
+ * }</pre>
  *
- * <p>This controller is externally driven: its caller ticks it. A pursuit
- * drives the follower it owns instead and never hands one out, so every
- * controller a caller holds is one it must tick.</p>
+ * <p>Paths are searched for on other threads, and the mob keeps following the
+ * path it has until a better one arrives, so nothing here ever waits. Create
+ * one controller per mob with {@link NavigationSystem#controller(Entity)}, keep
+ * it as long as the mob lives, and use it only from the mob's tick thread. It
+ * ends by itself when the mob is removed.</p>
  */
-public class EntityNavigationController implements AutoCloseable {
+public final class EntityNavigationController implements AutoCloseable {
     /** Submission priority of a replan that leaves the entity with no route. */
     private static final int ROUTELESS_PRIORITY = 100;
     private static final int REPLAN_PRIORITY = 10;
@@ -86,6 +91,7 @@ public class EntityNavigationController implements AutoCloseable {
     private final NavigationRequestFactory requests;
     private final ControllerRequestSubmitter submitter;
     private final NavigationProfile navigationProfile;
+    private final NavigationModifiers modifiers;
     private volatile NavigationProfile activeNavigationProfile;
     private final double movementPerTick;
     private final boolean wallClimberFallback;
@@ -109,10 +115,12 @@ public class EntityNavigationController implements AutoCloseable {
     private volatile Point target;
     private volatile NavigationState state = NavigationState.IDLE;
     private NavigationEventSink events = NavigationEventSink.NONE;
+    /** Non-null for a controller that ticks by itself. */
+    private BooleanSupplier systemClosed;
+    private EntityTicker ticker;
     private int tick;
     private int generation;
-    private List<NavigationInfluence> activeInfluences = List.of();
-    private NavigationModifiers activeModifiers = NavigationModifiers.NONE;
+    private MoveOptions activeOptions = MoveOptions.DEFAULT;
     private boolean gravityOverridden;
     private boolean previousNoGravity;
     private boolean pathTruncatedForSun;
@@ -127,6 +135,7 @@ public class EntityNavigationController implements AutoCloseable {
     private boolean refreshRequested;
     /** The entity being chased, or null. */
     private Entity quarry;
+    private MoveOptions chaseOptions = MoveOptions.DEFAULT;
     private boolean spliceSuppressed;
     private boolean travelRequired = true;
     private PathStop routeStop = PathStop.NOT_SEARCHED;
@@ -146,87 +155,67 @@ public class EntityNavigationController implements AutoCloseable {
     /** Set from any thread by {@link #blockChanged}, consumed by tick(). */
     private final AtomicBoolean blockChangePending = new AtomicBoolean();
 
-    /**
-     * Controllers are created by {@link NavigationSystem#controller(Entity)}
-     * and {@link NavigationSystem#controllerBuilder(Entity)}, which wire them
-     * to the system's admission layer and event node.
-     *
-     * @param refreshBuiltinProfile re-derive the built-in profile from the
-     *                              entity's live metadata for every search
-     *                              rather than keep {@code profile}
-     */
-    EntityNavigationController(Entity entity, NavigationMetrics metrics, NavigationProfile profile,
-                               double movementPerTick, boolean refreshBuiltinProfile,
-                               MovementExecutionMode movementExecutionMode, int reachRange,
-                               RandomGenerator startNodeRandom, ControllerRequestSubmitter submitter,
-                               ControllerSchedulingOptions schedulingOptions) {
-        if (entity == null || metrics == null || profile == null || movementExecutionMode == null
-                || startNodeRandom == null || submitter == null || schedulingOptions == null
-                || !Double.isFinite(movementPerTick) || movementPerTick <= 0) {
-            throw new IllegalArgumentException("invalid controller arguments");
-        }
+    EntityNavigationController(Entity entity, ControllerConfig config, NavigationMetrics metrics,
+                               ControllerRequestSubmitter submitter, ControllerSchedulingOptions schedulingOptions) {
         this.entity = entity;
-        this.refreshBuiltinProfile = refreshBuiltinProfile;
-        this.movementExecutionMode = movementExecutionMode;
-        this.metrics = metrics;
-        this.schedulingOptions = schedulingOptions;
+        this.modifiers = config.modifiers();
+        this.refreshBuiltinProfile = config.profile() == null;
+        this.navigationProfile = refreshBuiltinProfile ? NavigationProfile.of(entity) : config.profile();
+        this.activeNavigationProfile = navigationProfile;
+        this.wallClimberFallback = navigationProfile.mode() == NavigationMode.WALL_CLIMBER;
+        this.movementExecutionMode = config.executionMode();
+        this.movementPerTick = config.movementPerTick();
         this.progress = new ProgressMonitor(movementPerTick);
-        this.requests = new NavigationRequestFactory(
-                entity, refreshBuiltinProfile, startNodeRandom, reachRange);
+        RandomGenerator random = config.startNodeRandom() != null ? config.startNodeRandom()
+                : NavigationRequestFactory.entityRandomOrNull(entity);
+        this.requests = new NavigationRequestFactory(entity, refreshBuiltinProfile, random, config.reachRange());
+        this.metrics = metrics;
         this.submitter = submitter;
-        this.navigationProfile = profile;
-        this.activeNavigationProfile = profile;
-        this.movementPerTick = movementPerTick;
-        this.wallClimberFallback = profile.mode() == NavigationMode.WALL_CLIMBER;
+        this.schedulingOptions = schedulingOptions;
     }
 
     /**
-     * Sends the entity to a position. Cheap enough to call on every tick:
-     * while the target stays in one block, the route or search already under
-     * way is kept and only refreshed about once a second, so world changes
-     * nobody reported are still noticed. Call {@link #recomputePath()} to
-     * replan at once.
+     * Sends the mob to a position. Calling it every tick is fine: while the
+     * position stays in the same block, the path at hand is kept and looked
+     * up again only about once a second, or every two seconds for a target
+     * that could not be reached.
      */
-    public void moveTo(Point newTarget) {
-        moveTo(newTarget, List.of(), NavigationModifiers.NONE);
+    public void moveTo(Point position) {
+        moveTo(position, MoveOptions.DEFAULT);
     }
 
     /**
-     * Plans with request-scoped dynamic influences, such as entity fear,
-     * temporary exclusion zones, or block preferences.
+     * Sends the mob to a position under extra rules. Options that differ from
+     * the previous call's start a new search, so keep one instance while
+     * nothing about them changes.
      */
-    public void moveTo(Point newTarget, List<NavigationInfluence> influences) {
-        moveTo(newTarget, influences, NavigationModifiers.NONE);
-    }
-
-    public void moveTo(Point newTarget, NavigationModifiers modifiers) {
-        moveTo(newTarget, List.of(), modifiers);
-    }
-
-    /**
-     * Plans using both dynamic world influences and immutable, request-scoped
-     * changes to the entity's normal terrain costs or capabilities. Influences
-     * and modifiers that do not equal the previous ones start a new search.
-     */
-    public void moveTo(Point newTarget, List<NavigationInfluence> influences, NavigationModifiers modifiers) {
+    public void moveTo(Point position, MoveOptions options) {
         quarry = null;
-        navigateTo(newTarget, influences, modifiers);
+        navigateTo(position, options);
+        startTicking();
     }
 
     /**
-     * Keeps after another entity until told otherwise. Each {@link #tick()}
-     * aims at the ground the quarry stands on and replans as it moves, so
-     * nothing else needs calling. On arrival the controller reads
-     * {@link NavigationState#COMPLETED} and sets off again once the quarry
-     * moves away.
+     * Keeps after another entity. Call it once: every {@link #tick()} then
+     * follows it as it moves. On arrival the state is
+     * {@link NavigationState#COMPLETED} until the quarry moves away.
      *
-     * <p>Ends with {@link #moveTo}, {@link #follow}, {@link #stop()}, or when
-     * the quarry is removed or changes instance.</p>
+     * <p>The chase ends with the next {@link #moveTo}, {@link #follow} or
+     * {@link #stop()}, or when the quarry is removed or leaves the
+     * instance.</p>
      */
-    public void chase(Entity newQuarry) {
-        if (newQuarry == null || newQuarry == entity) throw new IllegalArgumentException("quarry");
-        quarry = newQuarry;
+    public void chase(Entity quarry) {
+        chase(quarry, MoveOptions.DEFAULT);
+    }
+
+    /** Keeps after another entity under extra rules. Call it again to change them. */
+    public void chase(Entity quarry, MoveOptions options) {
+        if (quarry == null || quarry == entity) throw new IllegalArgumentException("quarry");
+        if (options == null) throw new IllegalArgumentException("options");
+        this.quarry = quarry;
+        chaseOptions = options;
         chaseQuarry();
+        startTicking();
     }
 
     private void chaseQuarry() {
@@ -241,25 +230,24 @@ public class EntityNavigationController implements AutoCloseable {
         } else if (state.terminal() && lastSubmitTick >= 0 && tick - lastSubmitTick < REFRESH_INTERVAL_TICKS) {
             return;
         }
-        navigateTo(position, List.of(), NavigationModifiers.NONE);
+        navigateTo(position, chaseOptions);
     }
 
-    private void navigateTo(Point newTarget, List<NavigationInfluence> influences, NavigationModifiers modifiers) {
+    private void navigateTo(Point newTarget, MoveOptions options) {
+        if (options == null) throw new IllegalArgumentException("options");
         if (newTarget != null && !Points.finite(newTarget)) {
             throw new IllegalArgumentException("target coordinates must be finite");
         }
-        if (entity.getInstance() == null || newTarget == null || influences == null
-                || influences.stream().anyMatch(Objects::isNull) || modifiers == null) {
+        if (entity.getInstance() == null || newTarget == null) {
             transition(NavigationState.FAILED);
             return;
         }
-        if (alreadyNavigating(newTarget, influences, modifiers) && !refreshDue()) {
+        if (alreadyNavigating(newTarget, options) && !refreshDue()) {
             target = newTarget;
             refreshRequested = true;
             return;
         }
-        beginNavigation(newTarget, List.copyOf(influences), modifiers,
-                snapshotDynamicTerrain(modifiers.applyTo(currentBaseProfile())));
+        beginNavigation(newTarget, options, currentProfile(options));
         planningOwnRoute = true;
         if (goalReached()) {
             // The next tick completes it. The replan is only for an entity
@@ -283,14 +271,13 @@ public class EntityNavigationController implements AutoCloseable {
     }
 
     /** Whether a destination is the one being navigated to, by the same rules and with the same body. */
-    private boolean alreadyNavigating(Point newTarget, List<NavigationInfluence> influences,
-                                      NavigationModifiers modifiers) {
+    private boolean alreadyNavigating(Point newTarget, MoveOptions options) {
         if (!planningOwnRoute || target == null || state.terminal() || bodyChanged()) return false;
         BoundingBox box = entity.getBoundingBox();
         return Footprint.graphPosition(newTarget, box).sameBlock(Footprint.graphPosition(target, box))
-                && activeModifiers.equals(modifiers)
-                && NavigationInfluence.byDeclaredEquality(activeInfluences)
-                .equals(NavigationInfluence.byDeclaredEquality(influences));
+                && activeOptions.modifiers().equals(options.modifiers())
+                && Influences.byDeclaredEquality(activeOptions.influences())
+                .equals(Influences.byDeclaredEquality(options.influences()));
     }
 
     /** Whether the last search for the current target is old enough, or lost, to be worth repeating. */
@@ -303,10 +290,10 @@ public class EntityNavigationController implements AutoCloseable {
     }
 
     /**
-     * Starts following a previously computed plan without submitting another
-     * search. The plan must match this entity's complete collision box and begin close to
-     * its current position. Callers should obtain cached plans through a world
-     * revision check before replaying them.
+     * Follows a path planned earlier, without a search.
+     *
+     * @throws IllegalArgumentException if the plan has no path, was made for
+     *                                  another body size, or starts too far from the mob
      */
     public void follow(NavigationPlan plan) {
         if (plan == null || !plan.usable()) {
@@ -335,7 +322,7 @@ public class EntityNavigationController implements AutoCloseable {
         }
         cancelPending();
         plannedBox = plan.boundingBox();
-        beginNavigation(plan.target(), List.of(), NavigationModifiers.NONE, plan.profile());
+        beginNavigation(plan.target(), MoveOptions.DEFAULT, plan.profile());
         routeStop = plan.stop();
         generation++;
         if (!spliced) {
@@ -346,13 +333,13 @@ public class EntityNavigationController implements AutoCloseable {
             resetRoute();
         }
         transition(followState(plan.status()));
+        startTicking();
     }
 
     /**
      * Initializes a new intent before its computed or replayed route is installed.
      */
-    private void beginNavigation(Point newTarget, List<NavigationInfluence> influences,
-                                 NavigationModifiers modifiers, NavigationProfile profile) {
+    private void beginNavigation(Point newTarget, MoveOptions options, NavigationProfile profile) {
         target = newTarget;
         planningOwnRoute = false;
         refreshRequested = false;
@@ -363,8 +350,7 @@ public class EntityNavigationController implements AutoCloseable {
         waypointRecoveries = 0;
         recoveryPosition = null;
         routeStop = PathStop.NOT_SEARCHED;
-        activeInfluences = influences;
-        activeModifiers = modifiers;
+        activeOptions = options;
         activeNavigationProfile = profile;
         if (geometry.movesThroughVolume()) suppressGravity();
     }
@@ -458,7 +444,33 @@ public class EntityNavigationController implements AutoCloseable {
         progress.resetProgress(entity.getPosition(), tick);
     }
 
+    /**
+     * Moves the mob one step. Only for controllers with
+     * {@link ControllerConfig.Builder#autoTick(boolean) autoTick} switched
+     * off, which need it once per tick from the mob's tick thread.
+     *
+     * @throws IllegalStateException if the controller ticks by itself
+     */
     public void tick() {
+        if (systemClosed != null) {
+            throw new IllegalStateException("this controller ticks by itself; "
+                    + "remove the call, or create it with ControllerConfig.builder().autoTick(false)");
+        }
+        step();
+    }
+
+    /** Makes the controller run with its entity's ticks, from its first movement until it is closed. */
+    void tickWithEntity(BooleanSupplier systemClosed) {
+        this.systemClosed = systemClosed;
+    }
+
+    private void startTicking() {
+        if (systemClosed == null || ticker != null) return;
+        ticker = EntityTicker.start(entity, systemClosed, this::step, this::close);
+    }
+
+    /** Takes up finished searches, moves the mob one step, and starts new searches when they are due. */
+    private void step() {
         tick++;
         // Chunk unloading removes non-player entities before owners necessarily
         // discard their controllers. Never let a late search result or movement
@@ -477,13 +489,13 @@ public class EntityNavigationController implements AutoCloseable {
         }
         acceptPending();
         if (refreshRequested && !state.terminal() && refreshDue()) {
-            navigateTo(target, activeInfluences, activeModifiers);
+            navigateTo(target, activeOptions);
         }
         if (replanRequested && !goalReached()) retryDeferredReplan();
         // Closing runs before the route is followed and outside it, so a
         // manipulated block is still restored once the route ends.
         manipulator.closeBehind(entity.getInstance(),
-                activeNavigationProfile.mobProfile(), entity.getPosition());
+                activeNavigationProfile, entity.getPosition());
         if (target == null) return;
         if (state.terminal()) {
             restoreGravity();
@@ -521,10 +533,8 @@ public class EntityNavigationController implements AutoCloseable {
     }
 
     /**
-     * Rebuilds the current route, paced by search completion rather than by a
-     * fixed number of ticks. A request arriving while a search is still in
-     * flight is remembered and submitted once that search settles, so the
-     * cadence follows however long searches actually take.
+     * Searches again now, rather than at the next refresh. If a search is
+     * already running, the new one starts when it ends.
      */
     public void recomputePath() {
         recomputePath(RouteReplanEvent.Reason.REQUESTED);
@@ -576,12 +586,12 @@ public class EntityNavigationController implements AutoCloseable {
         shedBackoffUntilTick = 0;
         replanRequested = false;
         refreshRequested = false;
-        activeNavigationProfile = snapshotDynamicTerrain(activeModifiers.applyTo(currentBaseProfile()));
+        activeNavigationProfile = currentProfile(activeOptions);
         generation++;
         replanner.beginSegment(entity.getPosition().distance(destination));
-        NavigationRequest request = requests.build(activeNavigationProfile, instance,
-                planningStart(destination), destination, entity.getBoundingBox(), activeInfluences,
-                replanner.searchRangeMultiplier(), geometry.isEntityInWater());
+        NavigationRequest request = requests.builder(activeNavigationProfile, instance,
+                planningStart(destination), destination, entity.getBoundingBox(), activeOptions.influences(),
+                replanner.searchRangeMultiplier(), geometry.isEntityInWater()).build();
         searchArea = request;
         plannedBox = request.boundingBox();
         pending = submitter.submit(entity.getUuid(), request,
@@ -614,7 +624,7 @@ public class EntityNavigationController implements AutoCloseable {
      * than through {@link #recomputePath()}, must plan from this point and
      * hand the result to {@link #follow(NavigationPlan)}.</p>
      */
-    public Point planningStart(Point destination) {
+    Point planningStart(Point destination) {
         if (target != null && bodyChanged()) discardRouteForPreviousBody();
         splicer.disarm();
         planningStartTick = tick;
@@ -707,12 +717,12 @@ public class EntityNavigationController implements AutoCloseable {
      * for callers whose own world revision says the retained stretch may no
      * longer be legal.
      */
-    public void suppressNextSplice() {
+    void suppressNextSplice() {
         spliceSuppressed = true;
     }
 
     /** Splice bookkeeping, for tests and operators. */
-    public SpliceCounts spliceCounts() {
+    SpliceCounts spliceCounts() {
         return splicer.counts();
     }
 
@@ -725,7 +735,7 @@ public class EntityNavigationController implements AutoCloseable {
      * the unconsumed portion of the current path. Call it from the thread
      * that ticks this controller.
      */
-    public void onBlockChanged(Point changedBlock) {
+    void onBlockChanged(Point changedBlock) {
         if (changedBlock != null && routeMayCross(changedBlock)) {
             replanForBlockChange();
         }
@@ -767,7 +777,7 @@ public class EntityNavigationController implements AutoCloseable {
         int first = nodeIndex;
         Point position = entity.getPosition();
         double px = position.x(), py = position.y(), pz = position.z();
-        double apex = activeNavigationProfile.groundCapabilities().platformJump().apexClearance();
+        double apex = activeNavigationProfile.platformJump().apexClearance();
         // Include the entity's live position for the segment into the route.
         // A partial route's tail is tested separately below.
         RouteBounds bounds = routeBounds;
@@ -1012,7 +1022,7 @@ public class EntityNavigationController implements AutoCloseable {
         }
         PathNode node = nodes.get(nodeIndex);
         Point waypoint = node.asVec();
-        manipulator.openAt(entity.getInstance(), activeNavigationProfile.mobProfile(), waypoint,
+        manipulator.openAt(entity.getInstance(), activeNavigationProfile, waypoint,
                 entity.getBoundingBox());
         Point position = entity.getPosition();
         boolean climbableWaypoint = geometry.isClimbableWaypoint(node);
@@ -1140,17 +1150,13 @@ public class EntityNavigationController implements AutoCloseable {
         return distanceSquared <= tolerance * tolerance;
     }
 
-    private NavigationProfile currentBaseProfile() {
-        NavigationProfile base = refreshBuiltinProfile
-                ? BuiltinNavigationProfiles.forEntity(entity) : navigationProfile;
-        Entity vehicle = entity.getVehicle();
-        return BuiltinNavigationProfiles.withVehicleTerrainProfile(
-                base, vehicle == null ? null : vehicle.getEntityType());
-    }
-
-    private NavigationProfile snapshotDynamicTerrain(NavigationProfile profile) {
+    /** The profile a search started now would use. */
+    private NavigationProfile currentProfile(MoveOptions options) {
+        NavigationProfile base = BuiltinNavigationProfiles.withVehicle(
+                refreshBuiltinProfile ? NavigationProfile.of(entity) : navigationProfile, entity);
         return BuiltinNavigationProfiles.withLiveTerrainState(
-                profile, entity.getEntityType(), entity.isOnFire(), geometry.isEntityInWater());
+                options.modifiers().applyTo(modifiers.applyTo(base)),
+                entity.getEntityType(), entity.isOnFire(), geometry.isEntityInWater());
     }
 
     void eventSink(NavigationEventSink sink) {
@@ -1161,73 +1167,68 @@ public class EntityNavigationController implements AutoCloseable {
         if (events.listening(type)) events.emit(event.get());
     }
 
-    /** The entity this controller drives. */
+    /** The mob this controller moves. */
     public Entity entity() {
         return entity;
     }
 
+    /** How the current movement is going. */
     public NavigationState state() {
         return state;
     }
 
     /**
-     * Whether the planner has stopped offering segments toward the current
-     * target. Read it beside {@link #state()} to tell the two ways a follower
-     * goes quiet apart: {@code PARTIAL} with this set means the search cannot
-     * reach the goal from where the entity stands and the caller should pick
-     * another one, while {@link NavigationState#STUCK} means the entity is
-     * physically wedged on a route it was given. It is only proof of
-     * unreachability when {@link #routeStop()} reads
-     * {@link PathStop#FRONTIER_EXHAUSTED}; otherwise it is the planner
-     * declining to spend another bounded segment on this target. In
-     * particular {@link PathStop#TERRAIN_UNLOADED} means the route ran into
-     * chunks that are not loaded: call {@link #moveTo(Point)} again once they
-     * are.
+     * Whether the controller has given up looking for a way to the target.
+     * The mob walks to the end of the best path there is and stays
+     * {@link NavigationState#PARTIAL}. {@link #routeStop()} says why:
+     * {@link PathStop#FRONTIER_EXHAUSTED} proves there is no way, and
+     * {@link PathStop#TERRAIN_UNLOADED} means the path ran into chunks that
+     * are not loaded, so try again once they are.
      *
-     * <p>Cleared by {@link #moveTo(Point)}, by {@link #follow(NavigationPlan)},
-     * and by any route that lands afterwards.</p>
+     * <p>{@link NavigationState#STUCK} is something else: there is a path,
+     * but the mob cannot walk it.</p>
      */
     public boolean targetUnreachable() {
         return targetUnreachable;
     }
 
-    /** Why the search behind the current route stopped. */
+    /** Why the search behind the current path ended. */
     public PathStop routeStop() {
         return routeStop;
     }
 
-    /**
-     * Cumulative telemetry of the service this controller plans with. Outcomes
-     * are counted here rather than sampled from a controller registry, so no
-     * reference to any controller is retained anywhere.
-     */
-    public NavigationMetrics metrics() {
-        return metrics;
-    }
-
-    public int generation() {
-        return generation;
-    }
-
-    public int nodeIndex() {
-        return nodeIndex;
-    }
-
+    /** The current path, including waypoints already passed, or an empty list. */
     public List<PathNode> nodes() {
         return nodes;
     }
 
+    /** Index in {@link #nodes()} of the waypoint the mob is heading for. Equals the size once all are passed. */
+    public int nodeIndex() {
+        return nodeIndex;
+    }
+
+    /** Searches requested and plans followed so far. */
+    int generation() {
+        return generation;
+    }
+
     /**
-     * Abandons any search in flight and restores gravity. A navigation still
-     * in progress ends {@link NavigationState#CANCELLED}; one that already
-     * completed, stalled, or failed keeps that outcome.
+     * Stops the mob and lets go of it. You need this only to hand a living
+     * mob to something else, since removing the mob closes its controller. A
+     * new movement starts it again.
      */
     @Override
     public void close() {
+        if (ticker != null) ticker.stop();
+        ticker = null;
         stop();
     }
 
-    /** Stops navigation on the tick thread. A later moveTo or follow starts a new route. */
+    /**
+     * Ends the current movement and forgets its target. A movement that was
+     * still going ends {@link NavigationState#CANCELLED}. The controller can
+     * be used again.
+     */
     public void stop() {
         quarry = null;
         planningOwnRoute = false;
@@ -1240,8 +1241,7 @@ public class EntityNavigationController implements AutoCloseable {
         plannedBox = null;
         partialContinuationPrefetched = false;
         targetUnreachable = false;
-        activeInfluences = List.of();
-        activeModifiers = NavigationModifiers.NONE;
+        activeOptions = MoveOptions.DEFAULT;
         replanRequested = false;
         blockChangePending.set(false);
         lastSubmitTick = -1;

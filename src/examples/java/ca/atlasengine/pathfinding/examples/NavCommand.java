@@ -1,7 +1,5 @@
 package ca.atlasengine.pathfinding.examples;
 
-import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.minestom.server.command.CommandSender;
@@ -17,18 +15,18 @@ public final class NavCommand extends Command {
 
     private static final List<String> USAGE = List.of(
             "walk    a zombie routes the maze to a point",
-            "chase   a zombie pursues you, retargeting every tick",
-            "jump    PlatformJumpCapabilities across a gap (opt-in)",
-            "doors   BlockManipulationCapabilities, closing behind (opt-in)",
-            "climb   ClimbableCapabilities up a ladder (opt-in)",
-            "swim    a cod on the three-dimensional swim graph",
-            "fly     a bee on the flying graph",
-            "custom  a mob composed from profile, body, terrain, influence",
+            "chase   a zombie pursues you, told only once",
+            "jump    a zombie allowed to jump a gap, next to one that is not",
+            "doors   a zombie allowed to open doors and close them again, next to one that is not",
+            "climb   a zombie allowed to climb a ladder, next to one that is not",
+            "swim    a cod swims over a sunken wall",
+            "fly     a bee flies over a wall",
+            "custom  a mob with its own costs, abilities and closed road",
             "gauntlet  one route combining ledges, steps, doors and a jump",
-            "dynamic  a long maze route intended for live block edits",
-            "crowd <n>  n pursuers planning through the shared mesh",
-            "shed    what backpressure looks like to a caller",
-            "metrics searches, latency, mesh hit rate, stall rate",
+            "dynamic  a long maze to build in while the mob walks",
+            "crowd <n>  n mobs chase you, sharing paths",
+            "shed    what happens when the search queue is full",
+            "metrics counts and timings",
             "stop    close every controller and despawn its mob");
 
     private final DemoSessions sessions;

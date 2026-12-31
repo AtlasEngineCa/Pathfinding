@@ -1,13 +1,8 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.adaptive.SharedMeshNavigation;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshOptions;
 import ca.atlasengine.pathfinding.event.NavigationEvent;
-import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import net.minestom.server.coordinate.Point;
@@ -23,26 +18,29 @@ import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
-import java.util.random.RandomGenerator;
 
 /**
- * Primary owned entry point for asynchronous entity navigation.
+ * Entity navigation for a server. It owns the worker threads that search for
+ * paths, and creates a controller for each mob.
  *
- * <p>Create one system per server or instance group, create a controller for
- * each navigating entity, and call that controller's {@link
- * EntityNavigationController#tick()} from the entity/instance tick thread.
- * Closing the system cancels outstanding searches and terminates its bounded
- * worker pool.</p>
+ * <pre>{@code
+ * NavigationSystem navigation = NavigationSystem.create();       // once per server
  *
- * <p>Every method here plans one individual A* search per request. Shared
- * regional planning is a separate, explicitly enabled subsystem reached
- * through {@link #sharedMesh()}; see {@link
- * Builder#sharedMesh(SharedMeshOptions)}.</p>
+ * EntityNavigationController controller = navigation.controller(mob);
+ * controller.moveTo(destination);                                // walks there by itself
+ *
+ * navigation.close();                                            // at shutdown
+ * }</pre>
+ *
+ * <p>Controllers run with their mob's ticks and end when it is removed, so
+ * there is nothing to call every tick and nothing to clean up per mob.</p>
+ *
+ * <p>Methods may be called from any thread. A controller belongs to its mob's
+ * tick thread.</p>
  */
 public final class NavigationSystem implements AutoCloseable {
     private final AsyncEntityPathfindingService service;
     private final ControllerPathScheduler controllerScheduler;
-    private final ControllerSchedulingOptions controllerOptions;
     private final SharedMeshNavigation sharedMesh;
     private volatile EventNode<NavigationEvent> events;
     /** Given to every controller up front; silent until {@link #eventNode()} is first asked for. */
@@ -59,198 +57,138 @@ public final class NavigationSystem implements AutoCloseable {
             if (node != null) node.call(event);
         }
     };
-    /**
-     * Controllers this system created, held weakly: a caller that forgets
-     * close() leaks nothing, and a collected controller stops being
-     * notified.
-     */
+    /** Held weakly, so a controller nobody closed can still be collected. */
     private final Set<EntityNavigationController> controllers =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
-    private final NavigationMetrics metrics;
-    private final double movementPerTick;
+    private final NavigationMetrics metrics = new NavigationMetrics();
+    private final NavigationConfig config;
     private volatile boolean closed;
 
-    private NavigationSystem(Builder builder) {
-        metrics = builder.metrics == null ? new NavigationMetrics() : builder.metrics;
-        service = new AsyncEntityPathfindingService(builder.parallelism, builder.queueCapacity, metrics);
-        controllerOptions = new ControllerSchedulingOptions(
-                builder.maximumDeferredControllerRequests,
-                Math.min(builder.maximumConcurrentControllerSearches, builder.parallelism),
-                builder.minimumSearchStallTicks,
-                builder.shedBackoffTicks);
-        controllerScheduler = new ControllerPathScheduler(service, controllerOptions);
-        sharedMesh = new SharedMeshNavigation(this, builder.sharedMesh);
-        movementPerTick = builder.movementPerTick;
+    private NavigationSystem(NavigationConfig config) {
+        if (config == null) throw new IllegalArgumentException("config");
+        this.config = config;
+        service = new AsyncEntityPathfindingService(config.parallelism(), config.queueCapacity(), metrics);
+        controllerScheduler = new ControllerPathScheduler(service, config.scheduling());
+        sharedMesh = new SharedMeshNavigation(this, config.sharedMesh());
     }
 
+    /** A system with {@link NavigationConfig#DEFAULT}. */
     public static NavigationSystem create() {
-        return builder().build();
+        return create(NavigationConfig.DEFAULT);
     }
 
-    public static Builder builder() {
-        return new Builder();
+    /** A system with your own settings. */
+    public static NavigationSystem create(NavigationConfig config) {
+        return new NavigationSystem(config);
     }
 
-    /** Creates a baseline controller using this system's default speed. */
+    /** Creates a controller with this system's {@link NavigationConfig#controllerDefaults()}. */
     public EntityNavigationController controller(Entity entity) {
-        return controllerBuilder(entity).build();
+        return controller(entity, config.controllerDefaults());
+    }
+
+    /** Creates a controller with its own settings. */
+    public EntityNavigationController controller(Entity entity, ControllerConfig settings) {
+        EntityNavigationController controller = manualController(entity, settings);
+        if (settings.autoTick()) controller.tickWithEntity(this::closed);
+        return controller;
+    }
+
+    /** A controller that moves only when its owner ticks it, whatever its settings say. */
+    EntityNavigationController manualController(Entity entity, ControllerConfig settings) {
+        if (entity == null || settings == null) throw new IllegalArgumentException("entity and settings");
+        EntityNavigationController controller = new EntityNavigationController(
+                entity, settings, metrics, controllerScheduler::submitLatest, config.scheduling());
+        controller.eventSink(sink);
+        controllers.add(controller);
+        return controller;
     }
 
     /**
-     * Starts a controller for {@code entity} with a fixed profile, another
-     * speed, a movement mode, or the entity AI's random stream. Every
-     * controller a system creates submits through its bounded admission layer
-     * and reports to its event node.
+     * Searches for a path without moving anything. Use it to feed a movement
+     * system of your own, to compare destinations, or to prepare a route for
+     * {@link EntityNavigationController#follow}.
+     *
+     * <p>When the queue is full the plan completes normally with
+     * {@link NavigationPlan#shed()} true. Cancelling the future stops the
+     * search.</p>
      */
-    public ControllerBuilder controllerBuilder(Entity entity) {
-        return new ControllerBuilder(entity);
-    }
-
-    /**
-     * Settings for one controller. Unset settings take the built-in profile of
-     * the entity's type, re-derived from its live metadata for every search;
-     * this system's default speed; velocity-driven movement; and a
-     * start-sampling random seeded from the entity's UUID.
-     */
-    public final class ControllerBuilder {
-        private final Entity entity;
-        private NavigationProfile profile;
-        private int reachRange;
-        private double movementPerTick = NavigationSystem.this.movementPerTick;
-        private MovementExecutionMode executionMode = MovementExecutionMode.PHYSICS_VELOCITY;
-        private RandomGenerator startNodeRandom;
-
-        private ControllerBuilder(Entity entity) {
-            if (entity == null) throw new IllegalArgumentException("entity");
-            this.entity = entity;
-        }
-
-        /**
-         * A fixed traversal profile in place of the entity type's built-in
-         * one, for entities whose Minestom type does not describe how they
-         * should navigate.
-         */
-        public ControllerBuilder profile(NavigationProfile value) {
-            if (value == null) throw new IllegalArgumentException("profile");
-            profile = value;
-            return this;
-        }
-
-        /** Manhattan distance in blocks the search may leave to its target. Defaults to zero. */
-        public ControllerBuilder reachRange(int blocks) {
-            if (blocks < 0) throw new IllegalArgumentException("reachRange");
-            reachRange = blocks;
-            return this;
-        }
-
-        public ControllerBuilder movementPerTick(double value) {
-            movementPerTick = positiveSpeed(value);
-            return this;
-        }
-
-        public ControllerBuilder executionMode(MovementExecutionMode value) {
-            if (value == null) throw new IllegalArgumentException("executionMode");
-            executionMode = value;
-            return this;
-        }
-
-        /**
-         * The entity AI's own random stream, used to sample small flyers'
-         * start nodes on the tick thread.
-         */
-        public ControllerBuilder startNodeRandom(RandomGenerator value) {
-            if (value == null) throw new IllegalArgumentException("startNodeRandom");
-            startNodeRandom = value;
-            return this;
-        }
-
-        public EntityNavigationController build() {
-            boolean builtin = profile == null;
-            EntityNavigationController controller = new EntityNavigationController(entity, metrics,
-                    builtin ? BuiltinNavigationProfiles.forEntity(entity) : profile,
-                    movementPerTick, builtin, executionMode, reachRange,
-                    startNodeRandom != null ? startNodeRandom
-                            : NavigationRequestFactory.entityRandomOrNull(entity),
-                    controllerScheduler::submitLatest, controllerOptions);
-            controller.eventSink(sink);
-            controllers.add(controller);
-            return controller;
-        }
-    }
-
-    public CompletableFuture<PathResult> submit(NavigationRequest request) {
-        return service.submit(request);
-    }
-
-    /** Computes a path to any supplied destination with one shared visit budget. */
-    public CompletableFuture<PathResult> submitToAny(
-            NavigationRequest request, List<? extends Point> destinations) {
-        return service.submitToAny(request, destinations);
-    }
-
-    /** Supersedes the previous search for this key, including single-target searches. */
-    public CompletableFuture<PathResult> submitLatestToAny(
-            Object key, NavigationRequest request, List<? extends Point> destinations) {
-        return service.submitLatestToAny(key, request, destinations);
-    }
-
-    /** Computes an immutable plan that can be cached or fed to a follower. */
     public CompletableFuture<NavigationPlan> plan(NavigationRequest request) {
-        if (request == null) throw new IllegalArgumentException("request");
-        return service.submit(request).thenApply(result -> NavigationPlan.from(request, result));
-    }
-
-    /** Advanced coalescing request API, normally keyed by entity UUID. */
-    public CompletableFuture<PathResult> submitLatest(Object key, NavigationRequest request) {
-        return service.submitLatest(key, request);
-    }
-
-    /** Coalescing variant of {@link #plan(NavigationRequest)}. */
-    public CompletableFuture<NavigationPlan> planLatest(Object key, NavigationRequest request) {
-        if (request == null) throw new IllegalArgumentException("request");
-        return controllerScheduler.submitLatest(key, request, 10)
-                .thenApply(result -> NavigationPlan.from(request, result));
+        return planned(request, service.submit(request));
     }
 
     /**
-     * The shared-mesh planner of this system. It is present on every system
-     * but plans individually unless {@link
-     * Builder#sharedMesh(SharedMeshOptions)} opted in, and can be switched off
-     * again at runtime.
+     * Searches for a path to whichever destination is best to reach, in one
+     * search with one search's limits. The request's own target is not used.
+     */
+    public CompletableFuture<NavigationPlan> plan(
+            NavigationRequest request, List<? extends Point> destinations) {
+        return planned(request, service.submitToAny(request, destinations));
+    }
+
+    /**
+     * Like {@link #plan(NavigationRequest)}, but cancels the unfinished search
+     * last submitted with an equal key, so an outdated path never arrives
+     * after a newer one. Controllers use their entity's UUID as key; choose
+     * another for a mob that has one.
+     */
+    public CompletableFuture<NavigationPlan> planLatest(Object key, NavigationRequest request) {
+        return planned(request, service.submitLatest(key, request));
+    }
+
+    /** Like {@link #plan(NavigationRequest, List)}, replacing the unfinished search with an equal key. */
+    public CompletableFuture<NavigationPlan> planLatest(
+            Object key, NavigationRequest request, List<? extends Point> destinations) {
+        return planned(request, service.submitLatestToAny(key, request, destinations));
+    }
+
+    /** Plans one entity's next route in turn with the controllers, rather than ahead of them. */
+    CompletableFuture<NavigationPlan> planForActor(Object actorKey, NavigationRequest request) {
+        return planned(request, controllerScheduler.submitLatest(actorKey, request, 10));
+    }
+
+    private static CompletableFuture<NavigationPlan> planned(
+            NavigationRequest request, CompletableFuture<PathResult> search) {
+        CompletableFuture<NavigationPlan> plan = new CompletableFuture<>() {
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                search.cancel(mayInterruptIfRunning);
+                return super.cancel(mayInterruptIfRunning);
+            }
+        };
+        search.whenComplete((result, failure) -> {
+            if (failure == null) plan.complete(NavigationPlan.from(request, result));
+            else plan.completeExceptionally(failure);
+        });
+        return plan;
+    }
+
+    /**
+     * Lets crowds that chase the same target reuse each other's routes. Off
+     * unless {@link NavigationConfig.Builder#sharedMesh(SharedMeshPolicy)}
+     * switched it on.
      */
     public SharedMeshNavigation sharedMesh() {
         return sharedMesh;
     }
 
-    public int activeSearches() {
-        return service.activeCount();
-    }
-
-    public int queuedSearches() {
-        return service.queuedCount();
-    }
-
-    /** Controller searches admitted to the worker layer. */
-    public int activeControllerSearches() {
+    /** Searches running now, over all controllers. */
+    int activeControllerSearches() {
         return controllerScheduler.runningCount();
     }
 
-    /** Latest controller intents waiting outside the executor queue. */
-    public int deferredControllerSearches() {
+    /** Controllers' searches waiting to be admitted to the queue. */
+    int deferredControllerSearches() {
         return controllerScheduler.deferredCount();
     }
 
     /**
-     * Navigation events from every controller this system owns.
-     *
-     * <p>The node is created the first time it is asked for, and controllers
-     * only build an event when this node has a listener for its type,
-     * so a system nobody listens to allocates nothing on the navigation path.
-     * Events are called on the thread that ticked the controller.</p>
+     * Announces what the controllers do. Listeners run on the tick thread of
+     * the mob concerned, so they may touch it.
      *
      * <pre>{@code
-     * navigation.eventNode().addListener(NavigationStuckEvent.class,
-     *         event -> unwedge(event.getEntity()));
+     * navigation.eventNode().addListener(NavigationCompletedEvent.class,
+     *         event -> arrived(event.getEntity()));
      * }</pre>
      */
     public synchronized EventNode<NavigationEvent> eventNode() {
@@ -262,13 +200,9 @@ public final class NavigationSystem implements AutoCloseable {
     }
 
     /**
-     * Replans any route this system owns in {@code instance} that the
-     * changed block may cross.
-     *
-     * <p>Call from any thread after the edit. Controllers check the remaining
-     * route and the range of any pending or partial search. Each affected
-     * controller coalesces notifications until its next
-     * {@link EntityNavigationController#tick()}.</p>
+     * Tells the controllers that a block changed. Those whose route it may
+     * affect plan a new one on their next tick. Call it after writing the
+     * block, from any thread. {@link #watchBlockChanges} does it for you.
      */
     public void notifyBlockChanged(Instance instance, Point changedBlock) {
         if (instance == null || changedBlock == null) return;
@@ -282,14 +216,10 @@ public final class NavigationSystem implements AutoCloseable {
     }
 
     /**
-     * Subscribes to {@code instance} so block changes replan affected routes
-     * without the caller wiring anything.
+     * Replans routes whenever a block in this instance changes. Call it once
+     * per instance.
      *
-     * <p>Only controllers whose entity is in {@code instance} react, and they
-     * replan on their own next tick whichever thread applied the change.
-     * Returns the registered listener so it can be removed. Once this system
-     * is closed the listener removes itself on the instance's next block
-     * change.</p>
+     * @return the listener, already registered, in case you want to remove it before the system closes
      */
     public EventListener<InstanceBlockUpdateEvent> watchBlockChanges(Instance instance) {
         if (instance == null) throw new IllegalArgumentException("instance");
@@ -302,38 +232,28 @@ public final class NavigationSystem implements AutoCloseable {
         return listener;
     }
 
-    /**
-     * Effective worker and controller scheduling limits.
-     *
-     * <p>Reading configuration back one getter at a time made the settings
-     * look unrelated and let {@code queueCapacity} and {@code parallelism}
-     * drift from the identical pair already on
-     * {@link NavigationMetricsSnapshot#queue()}.</p>
-     */
-    public NavigationOptions options() {
-        return new NavigationOptions(
-                service.parallelism(),
-                service.queueCapacity(),
-                controllerOptions.maximumConcurrentSearches(),
-                controllerOptions.maximumDeferredRequests(),
-                controllerOptions.minimumSearchStallTicks(),
-                controllerOptions.shedBackoffTicks());
+    /** The settings this system was created with. */
+    public NavigationConfig config() {
+        return config;
     }
 
     /**
-     * Cumulative counters, latency histograms, adaptive reuse breakdown, and
-     * controller outcomes shared by this system's service, coordinator, and
-     * every controller it creates.
+     * Counts and timings since the system was created. Compare two readings
+     * to get rates.
      */
-    public NavigationMetrics metrics() {
-        return metrics;
-    }
-
-    /** One immutable reading of {@link #metrics()}. */
-    public NavigationMetricsSnapshot metricsSnapshot() {
+    public NavigationMetricsSnapshot metrics() {
         return metrics.snapshot();
     }
 
+    boolean closed() {
+        return closed;
+    }
+
+    NavigationMetrics recorder() {
+        return metrics;
+    }
+
+    /** Cancels every search and stops the workers. */
     @Override
     public void close() {
         closed = true;
@@ -341,96 +261,6 @@ public final class NavigationSystem implements AutoCloseable {
         // failed coordinator or scheduler teardown cannot leak the worker pool.
         try (service; controllerScheduler) {
             sharedMesh.close();
-        }
-    }
-
-    private static int positive(int value, String name) {
-        if (value <= 0) throw new IllegalArgumentException(name);
-        return value;
-    }
-
-    private static double positiveSpeed(double movementPerTick) {
-        if (!Double.isFinite(movementPerTick) || movementPerTick <= 0) {
-            throw new IllegalArgumentException("movementPerTick");
-        }
-        return movementPerTick;
-    }
-
-    public static final class Builder {
-        private int parallelism = Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, 8);
-        private int queueCapacity = 256;
-        private int maximumDeferredControllerRequests = 16_384;
-        private int maximumConcurrentControllerSearches = Integer.MAX_VALUE;
-        private int minimumSearchStallTicks = ControllerSchedulingOptions.DEFAULT_MINIMUM_SEARCH_STALL_TICKS;
-        private int shedBackoffTicks = ControllerSchedulingOptions.DEFAULT_SHED_BACKOFF_TICKS;
-        private double movementPerTick = 0.2;
-        private SharedMeshOptions sharedMesh = SharedMeshOptions.DISABLED;
-        private NavigationMetrics metrics;
-
-        private Builder() {
-        }
-
-        public Builder parallelism(int value) {
-            parallelism = positive(value, "parallelism");
-            return this;
-        }
-
-        public Builder queueCapacity(int value) {
-            queueCapacity = positive(value, "queueCapacity");
-            return this;
-        }
-
-        /** Maximum controller replans retained before lower-priority work sheds. */
-        public Builder maximumDeferredControllerRequests(int value) {
-            maximumDeferredControllerRequests = positive(value, "maximumDeferredControllerRequests");
-            return this;
-        }
-
-        /** Controller searches admitted concurrently; worker parallelism remains the hard cap. */
-        public Builder maximumConcurrentControllerSearches(int value) {
-            maximumConcurrentControllerSearches = positive(value, "maximumConcurrentControllerSearches");
-            return this;
-        }
-
-        /** Minimum controller wait before an apparently lost search is replaced. */
-        public Builder minimumSearchStallTicks(int value) {
-            minimumSearchStallTicks = positive(value, "minimumSearchStallTicks");
-            return this;
-        }
-
-        /** Retry delay after the bounded execution layer sheds an admitted search. */
-        public Builder shedBackoffTicks(int value) {
-            shedBackoffTicks = positive(value, "shedBackoffTicks");
-            return this;
-        }
-
-        public Builder movementPerTick(double value) {
-            movementPerTick = positiveSpeed(value);
-            return this;
-        }
-
-        /**
-         * Opts this system in to shared-mesh planning. Without this call the
-         * system plans every request individually and {@link
-         * NavigationSystem#sharedMesh()} reports {@code enabled() == false}.
-         * Read {@link SharedMeshOptions} before enabling it: what a region
-         * partitions on decides whether the mesh saves work or only costs it.
-         */
-        public Builder sharedMesh(SharedMeshOptions value) {
-            if (value == null) throw new IllegalArgumentException("sharedMesh");
-            sharedMesh = value;
-            return this;
-        }
-
-        /** Aggregates this system's telemetry into a shared recorder. */
-        public Builder metrics(NavigationMetrics value) {
-            if (value == null) throw new IllegalArgumentException("metrics");
-            metrics = value;
-            return this;
-        }
-
-        public NavigationSystem build() {
-            return new NavigationSystem(this);
         }
     }
 }

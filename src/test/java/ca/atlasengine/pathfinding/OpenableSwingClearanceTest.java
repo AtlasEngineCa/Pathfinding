@@ -1,15 +1,13 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -124,7 +122,7 @@ class OpenableSwingClearanceTest {
                 .withProperty("open", "true"));
 
         assertFalse(cross(world, NARROW, trapdoors()).found());
-        assertTrue(cross(world, NARROW, MobTraversalProfile.DEFAULT).found(),
+        assertTrue(cross(world, NARROW, NavigationProfile.DEFAULT).found(),
                 "baseline prices any trapdoor at zero, open or shut");
     }
 
@@ -141,7 +139,7 @@ class OpenableSwingClearanceTest {
                 classify(world, 2, 1, 0, MEDIUM, doorsOnly()),
                 "a family this profile never opens keeps its physical shape");
         assertEquals(TerrainType.BLOCKED,
-                classify(world, 2, 1, 0, MEDIUM, MobTraversalProfile.DEFAULT));
+                classify(world, 2, 1, 0, MEDIUM, NavigationProfile.DEFAULT));
     }
 
     @Test
@@ -217,7 +215,7 @@ class OpenableSwingClearanceTest {
     @Test
     void aProfileThatCannotPassDoorsIsNeverJudgedOnASwungPanel() {
         TestWorld world = corridor().set(2, 2, 0, trapdoor("north", "bottom"));
-        MobTraversalProfile shut = MobTraversalProfile.builder("shut")
+        NavigationProfile shut = NavigationProfile.builder()
                 .blockManipulation(BlockManipulationCapabilities.of(
                         OpenableBlockFamily.values()))
                 .canPassDoors(false)
@@ -228,7 +226,7 @@ class OpenableSwingClearanceTest {
     }
 
     private PathResult cross(TestWorld world, BoundingBox box,
-                             MobTraversalProfile profile) {
+                             NavigationProfile profile) {
         return pathfinding.findPath(NavigationRequest.builder(world,
                         new Pos(0.5, 1, 0.5), new Pos(4.5, 1, 0.5), box,
                         navigation(profile))
@@ -238,7 +236,7 @@ class OpenableSwingClearanceTest {
 
     /** Two-cell footprints anchor on the corner, so they start at a corner. */
     private PathResult crossGap(TestWorld world, BoundingBox box,
-                                MobTraversalProfile profile) {
+                                NavigationProfile profile) {
         return pathfinding.findPath(NavigationRequest.builder(world,
                         new Pos(1.0, 1, 0.0), new Pos(6.0, 1, 0.0), box,
                         navigation(profile))
@@ -247,31 +245,30 @@ class OpenableSwingClearanceTest {
     }
 
     private TerrainType classify(TestWorld world, int x, int y, int z,
-                                 BoundingBox box, MobTraversalProfile profile) {
+                                 BoundingBox box, NavigationProfile profile) {
         return TerrainClassifier.classifyAnchored(world, x, y, z, box, profile);
     }
 
-    private static NavigationProfile navigation(MobTraversalProfile profile) {
-        return BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE)
-                .withMobProfile(profile);
+    private static NavigationProfile navigation(NavigationProfile profile) {
+        return GroundSearches.combine(profile, NavigationProfile.of(EntityType.ZOMBIE));
     }
 
-    private static MobTraversalProfile manipulating(
+    private static NavigationProfile manipulating(
             OpenableBlockFamily... families) {
-        return MobTraversalProfile.builder("manipulating")
+        return NavigationProfile.builder()
                 .blockManipulation(BlockManipulationCapabilities.of(families))
                 .build();
     }
 
-    private static MobTraversalProfile trapdoors() {
+    private static NavigationProfile trapdoors() {
         return manipulating(OpenableBlockFamily.TRAPDOOR);
     }
 
-    private static MobTraversalProfile doorsOnly() {
+    private static NavigationProfile doorsOnly() {
         return manipulating(OpenableBlockFamily.DOOR);
     }
 
-    private static MobTraversalProfile gates() {
+    private static NavigationProfile gates() {
         return manipulating(OpenableBlockFamily.FENCE_GATE);
     }
 

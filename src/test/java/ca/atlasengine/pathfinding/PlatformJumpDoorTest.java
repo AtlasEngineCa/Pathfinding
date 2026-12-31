@@ -1,15 +1,14 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.internal.JumpArc;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
@@ -44,13 +43,11 @@ class PlatformJumpDoorTest {
             .withProperty("facing", "east")
             .withProperty("half", "bottom")
             .withProperty("open", "false");
-    private static final MobTraversalProfile OPENER = MobTraversalProfile
-            .builder("opener")
+    private static final NavigationProfile OPENER = NavigationProfile.builder()
             .blockManipulation(BlockManipulationCapabilities.of(
                     OpenableBlockFamily.values()))
             .build();
-    private static final MobTraversalProfile DOORS_ONLY = MobTraversalProfile
-            .builder("doors_only").canOpenDoors(true).build();
+    private static final NavigationProfile DOORS_ONLY = NavigationProfile.builder().canOpenDoors(true).build();
 
     @Test
     void aLandingIsOpenableOnlyForAProfileThatOpensThatFamily() {
@@ -58,7 +55,7 @@ class PlatformJumpDoorTest {
         PathResult gateForDoors = jump(landing(CLOSED_GATE), DOORS_ONLY);
         PathResult doorForDoors = jump(landing(CLOSED_DOOR), DOORS_ONLY);
         PathResult doorForPlain = jump(
-                landing(CLOSED_DOOR), MobTraversalProfile.DEFAULT);
+                landing(CLOSED_DOOR), NavigationProfile.DEFAULT);
 
         assertLanded(gateForOpener);
         assertLanded(doorForDoors);
@@ -85,7 +82,7 @@ class PlatformJumpDoorTest {
 
         assertEquals(jumpable, result.found(), () -> "facing=" + facing
                 + " landed " + result.nodes());
-        assertFalse(jump(landing(trapdoor), MobTraversalProfile.DEFAULT)
+        assertFalse(jump(landing(trapdoor), NavigationProfile.DEFAULT)
                 .found(), "a plain profile never lands in a trapdoor");
     }
 
@@ -115,7 +112,7 @@ class PlatformJumpDoorTest {
         Pos goal = new Pos(4.5, 1, 0.5);
 
         PathResult result = GroundSearches.find(world, start, goal, NARROW, OPENER, 48, 8,
-                GroundCapabilities.STANDARD.withPlatformJump(jump), SearchControl.NONE);
+                NavigationProfile.DEFAULT.toBuilder().platformJump(jump).build(), SearchControl.NONE);
 
         assertEquals(open, result.found(), result.nodes()::toString);
         assertEquals(open, JumpArc.clear(world, NARROW, start, goal, 1.5,
@@ -149,8 +146,8 @@ class PlatformJumpDoorTest {
     @CsvSource({"false, false", "false, true", "true, false", "true, true"})
     void everyPlannedJumpSurvivesTheLaunchTheFollowerRuns(
             boolean openableObstacles, boolean opens) {
-        MobTraversalProfile profile =
-                opens ? OPENER : MobTraversalProfile.DEFAULT;
+        NavigationProfile profile =
+                opens ? OPENER : NavigationProfile.DEFAULT;
         Block obstacle = openableObstacles ? CLOSED_GATE : Block.STONE;
         int refused = 0;
         int edges = 0;
@@ -188,12 +185,12 @@ class PlatformJumpDoorTest {
 
         PathResult result = GroundSearches.find(world, new Pos(0.5, 1,
                 0.5), new Pos(5.5, 1,
-                        0.5), NARROW, MobTraversalProfile.DEFAULT, 48, 8,
-                        GroundCapabilities.STANDARD.withPlatformJump(
+                        0.5), NARROW, NavigationProfile.DEFAULT, 48, 8,
+                        NavigationProfile.DEFAULT.toBuilder().platformJump(
                         PlatformJumpCapabilities.builder()
                                 .maxHorizontalDistance(5)
                                 .apexClearance(1)
-                                .build()), SearchControl.NONE);
+                                .build()).build(), SearchControl.NONE);
 
         assertTrue(result.nodes().stream().noneMatch(node ->
                 node.graphX() == 3), result.nodes()::toString);
@@ -210,24 +207,24 @@ class PlatformJumpDoorTest {
 
     private List<PathNode> scanned(int span, int rise, double apex,
                                    int placement, Block obstacle,
-                                   MobTraversalProfile profile) {
+                                   NavigationProfile profile) {
         return GroundSearches.find(fixture(span, rise, placement, obstacle,
                 profile), new Pos(0.5, 1,
                         0.5), new Pos(span + 0.5, rise + 1,
                                 0.5), NARROW, profile, 48, 8,
-                                GroundCapabilities.STANDARD.withPlatformJump(
+                                NavigationProfile.DEFAULT.toBuilder().platformJump(
                                 PlatformJumpCapabilities.builder()
                                         .maxHorizontalDistance(span)
                                         .maxRise(Math.max(0, rise))
                                         .maxDrop(Math.max(0, -rise))
                                         .apexClearance(apex)
-                                        .build()), SearchControl.NONE)
+                                        .build()).build(), SearchControl.NONE)
                 .nodes();
     }
 
     /** Exactly what the follower does: open the landing, then sweep. */
     private boolean launches(int span, int rise, int placement, Block obstacle,
-                             MobTraversalProfile profile, PathNode takeoff,
+                             NavigationProfile profile, PathNode takeoff,
                              PathNode landing, double apex) {
         TestWorld live = fixture(span, rise, placement, obstacle, profile);
         openLandingColumn(live, profile, landing.asVec());
@@ -236,7 +233,7 @@ class PlatformJumpDoorTest {
     }
 
     private static void openLandingColumn(TestWorld world,
-                                          MobTraversalProfile profile,
+                                          NavigationProfile profile,
                                           Point waypoint) {
         BlockManipulationCapabilities manipulation =
                 profile.blockManipulation();
@@ -254,7 +251,7 @@ class PlatformJumpDoorTest {
     }
 
     private TestWorld fixture(int span, int rise, int placement,
-                              Block obstacle, MobTraversalProfile profile) {
+                              Block obstacle, NavigationProfile profile) {
         TestWorld world = new TestWorld()
                 .set(0, 0, 0, Block.STONE)
                 .set(span, rise, 0, Block.STONE);
@@ -286,13 +283,13 @@ class PlatformJumpDoorTest {
         assertEquals(3, result.nodes().getLast().graphX());
     }
 
-    private PathResult jump(TestWorld world, MobTraversalProfile profile) {
+    private PathResult jump(TestWorld world, NavigationProfile profile) {
         return GroundSearches.find(world, new Pos(0.5, 1,
                 0.5), new Pos(3.5, 1,
-                        0.5), NARROW, profile, 48, 8, GroundCapabilities.STANDARD.withPlatformJump(
+                        0.5), NARROW, profile, 48, 8, NavigationProfile.DEFAULT.toBuilder().platformJump(
                         PlatformJumpCapabilities.builder()
                                 .maxHorizontalDistance(3)
                                 .apexClearance(1)
-                                .build()), SearchControl.NONE);
+                                .build()).build(), SearchControl.NONE);
     }
 }

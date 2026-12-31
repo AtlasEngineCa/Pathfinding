@@ -1,19 +1,11 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshHandle;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshNavigation;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshOptions;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPursuit;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshRequest;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshStatus;
 import ca.atlasengine.pathfinding.event.NavigationEvent;
 import ca.atlasengine.pathfinding.event.PathComputedEvent;
 import ca.atlasengine.pathfinding.internal.adaptive.NavigationPlanParity;
+import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshHandle;
+import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshRequest;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -44,13 +36,13 @@ class NavigationSystemTest {
         EntityCreature entity = TestWorlds.spawn(instance, EntityType.ZOMBIE,
                 new Pos(0.5, 40, 0.5));
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1)
                 .queueCapacity(8)
-                .movementPerTick(0.2)
-                .build()) {
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(0.2).build())
+                .build())) {
             EntityNavigationController controller =
-                    navigation.controller(entity);
+                    navigation.controller(entity, TestWorlds.MANUAL);
             controller.moveTo(new Pos(8.5, 40, 0.5));
 
             org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
@@ -70,46 +62,46 @@ class NavigationSystemTest {
             assertEquals(NavigationState.COMPLETED, controller.state());
             assertTrue(entity.getPosition().distance(
                     new Pos(8.5, 40, 0.5)) < 1.5);
-            assertEquals(1, navigation.options().parallelism());
+            assertEquals(1, navigation.config().parallelism());
         }
     }
 
     @Test
     void builderRejectsUnsafeWorkerAndMovementSettings() {
         assertThrows(IllegalArgumentException.class,
-                () -> NavigationSystem.builder().parallelism(0));
+                () -> NavigationConfig.builder().parallelism(0));
         assertThrows(IllegalArgumentException.class,
-                () -> NavigationSystem.builder().queueCapacity(0));
+                () -> NavigationConfig.builder().queueCapacity(0));
         assertThrows(IllegalArgumentException.class,
-                () -> NavigationSystem.builder()
+                () -> NavigationConfig.builder()
                         .maximumDeferredControllerRequests(0));
         assertThrows(IllegalArgumentException.class,
-                () -> NavigationSystem.builder()
+                () -> NavigationConfig.builder()
                         .maximumConcurrentControllerSearches(0));
         assertThrows(IllegalArgumentException.class,
-                () -> NavigationSystem.builder().minimumSearchStallTicks(0));
+                () -> NavigationConfig.builder().minimumSearchStallTicks(0));
         assertThrows(IllegalArgumentException.class,
-                () -> NavigationSystem.builder().shedBackoffTicks(0));
+                () -> NavigationConfig.builder().shedBackoffTicks(0));
         assertThrows(IllegalArgumentException.class,
-                () -> NavigationSystem.builder().movementPerTick(0));
+                () -> ControllerConfig.builder().movementPerTick(0));
         assertThrows(IllegalArgumentException.class,
-                () -> NavigationSystem.builder().sharedMesh(null));
+                () -> NavigationConfig.builder().sharedMesh(null));
     }
 
     @Test
     void controllerSchedulingSettingsAreObservable() {
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(4)
                 .maximumConcurrentControllerSearches(2)
                 .maximumDeferredControllerRequests(12_345)
                 .minimumSearchStallTicks(17)
                 .shedBackoffTicks(9)
-                .build()) {
-            assertEquals(2, navigation.options().maximumConcurrentControllerSearches());
+                .build())) {
+            assertEquals(2, navigation.config().scheduling().maximumConcurrentSearches());
             assertEquals(12_345,
-                    navigation.options().maximumDeferredControllerRequests());
-            assertEquals(17, navigation.options().minimumSearchStallTicks());
-            assertEquals(9, navigation.options().shedBackoffTicks());
+                    navigation.config().scheduling().maximumDeferredRequests());
+            assertEquals(17, navigation.config().scheduling().minimumSearchStallTicks());
+            assertEquals(9, navigation.config().scheduling().shedBackoffTicks());
             assertEquals(0, navigation.activeControllerSearches());
             assertEquals(0, navigation.deferredControllerSearches());
         }
@@ -121,10 +113,10 @@ class NavigationSystemTest {
         Instance instance = TestWorlds.loadedFlat(env, 1);
         EntityCreature entity = TestWorlds.spawn(instance, EntityType.ZOMBIE,
                 new Pos(0.5, 40, 0.5));
-        NavigationProfile profile = BuiltinNavigationProfiles.forEntity(entity);
+        NavigationProfile profile = NavigationProfile.of(entity);
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).movementPerTick(0.2).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).controllerDefaults(ControllerConfig.builder().movementPerTick(0.2).build()).build())) {
             NavigationRequest request = NavigationRequest.builder(instance,
                             entity.getPosition(), new Pos(8.5, 40, 0.5),
                             entity.getBoundingBox(), profile)
@@ -132,15 +124,15 @@ class NavigationSystemTest {
                     .build();
             NavigationPlan plan = navigation.plan(request).join();
             assertTrue(plan.usable(), plan::toString);
-            EntityNavigationController controller = navigation.controller(entity);
+            EntityNavigationController controller = navigation.controller(entity, TestWorlds.MANUAL);
 
             controller.follow(plan);
             for (int attempt = 0;
-                 navigation.activeSearches() != 0 && attempt < 100; attempt++) {
+                 navigation.metrics().queue().activeSearches() != 0 && attempt < 100; attempt++) {
                 Thread.sleep(1);
             }
-            assertEquals(0, navigation.activeSearches());
-            assertEquals(0, navigation.queuedSearches());
+            assertEquals(0, navigation.metrics().queue().activeSearches());
+            assertEquals(0, navigation.metrics().queue().queuedSearches());
             org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
                     Duration.ofSeconds(5), () -> {
                         for (int tick = 0; tick < 600; tick++) {
@@ -161,7 +153,7 @@ class NavigationSystemTest {
     void adaptiveFacadePromotesRealAStarPlansAndReturnsFollowerReadyReuse(Env env) {
         Instance instance = TestWorlds.loadedFlat(env, 1);
         NavigationProfile profile =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         NavigationRequest request = NavigationRequest.builder(instance,
                         new Pos(0.5, 40, 0.5), new Pos(12.5, 40, 0.5),
                         EntityType.ZOMBIE.boundingBox(), profile)
@@ -169,9 +161,9 @@ class NavigationSystemTest {
         SharedMeshPolicy adaptive = SharedMeshPolicy.builder()
                 .promotionRequests(2).retentionRequests(1).build();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.enabledWith(adaptive)).build()) {
+                .sharedMesh(adaptive).build())) {
             SharedMeshHandle first = navigation.sharedMesh().plan(SharedMeshRequest.builder(request)
                     .actor("mob-1")
                     .target("player")
@@ -216,16 +208,16 @@ class NavigationSystemTest {
         Pos start = new Pos(0.5, 45, 0.5);
         Pos target = new Pos(12.5, 49, 5.5);
         bee.setInstance(instance, start).join();
-        NavigationProfile profile = BuiltinNavigationProfiles.forEntity(bee);
+        NavigationProfile profile = NavigationProfile.of(bee);
         NavigationRequest request = NavigationRequest.builder(instance,
                         start, target, bee.getBoundingBox(), profile)
                 .maxPathLength(48).nodeSearchRange(48).build();
         SharedMeshPolicy adaptive = SharedMeshPolicy.builder()
                 .promotionRequests(2).retentionRequests(1).build();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.enabledWith(adaptive)).build()) {
+                .sharedMesh(adaptive).build())) {
             navigation.sharedMesh().plan(SharedMeshRequest.builder(request)
                     .actor("bee-seed-1")
                     .target("player")
@@ -256,7 +248,7 @@ class NavigationSystemTest {
             assertTrue(plan.nodes().stream().allMatch(node ->
                     node.movement() == PathNode.Movement.FLY));
 
-            EntityNavigationController controller = navigation.controller(bee);
+            EntityNavigationController controller = navigation.controller(bee, TestWorlds.MANUAL);
             controller.follow(plan);
             org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
                     Duration.ofSeconds(5), () -> {
@@ -278,7 +270,7 @@ class NavigationSystemTest {
     void systemSnapshotCoversSearchesLatencyAndAdaptiveReuseAtOnce(Env env) {
         Instance instance = TestWorlds.loadedFlat(env, 1);
         NavigationProfile profile =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         NavigationRequest request = NavigationRequest.builder(instance,
                         new Pos(0.5, 40, 0.5), new Pos(12.5, 40, 0.5),
                         EntityType.ZOMBIE.boundingBox(), profile)
@@ -286,10 +278,10 @@ class NavigationSystemTest {
         SharedMeshPolicy adaptive = SharedMeshPolicy.builder()
                 .promotionRequests(2).retentionRequests(1).build();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.enabledWith(adaptive)).build()) {
-            NavigationMetricsSnapshot before = navigation.metricsSnapshot();
+                .sharedMesh(adaptive).build())) {
+            NavigationMetricsSnapshot before = navigation.metrics();
             assertEquals(0, before.searches().submitted());
 
             SharedMeshHandle first = navigation.sharedMesh().plan(SharedMeshRequest.builder(request)
@@ -316,8 +308,8 @@ class NavigationSystemTest {
                             .build());
             shared.plan().join();
 
-            NavigationMetricsSnapshot after = navigation.metricsSnapshot();
-            var sources = after.adaptiveSources();
+            NavigationMetricsSnapshot after = navigation.metrics();
+            var sources = after.sharedMesh();
             assertEquals(3, sources.total());
             assertEquals(1, sources.sharedTargetField());
             assertTrue(sources.sharedHitRate() > 0.3
@@ -338,7 +330,7 @@ class NavigationSystemTest {
             assertEquals(8, after.queue().queueCapacity(),
                     "the builder's queue bound must be readable from a "
                             + "snapshot, not only known out of band");
-            assertEquals(8, navigation.options().queueCapacity());
+            assertEquals(8, navigation.config().queueCapacity());
             assertEquals(0, after.stalePlans());
             assertTrue(after.elapsedSecondsSince(before) >= 0);
             assertEquals(2, after.searches().submitted()
@@ -357,10 +349,10 @@ class NavigationSystemTest {
         EntityCreature entity = TestWorlds.spawn(instance, EntityType.ZOMBIE,
                 new Pos(0.5, 40, 0.5));
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).movementPerTick(0.2).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).controllerDefaults(ControllerConfig.builder().movementPerTick(0.2).build()).build())) {
             EntityNavigationController controller =
-                    navigation.controller(entity);
+                    navigation.controller(entity, TestWorlds.MANUAL);
             controller.moveTo(new Pos(6.5, 40, 0.5));
             org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
                     Duration.ofSeconds(5), () -> {
@@ -377,7 +369,7 @@ class NavigationSystemTest {
                     });
             assertEquals(NavigationState.COMPLETED, controller.state());
 
-            var outcomes = navigation.metricsSnapshot().controllerOutcomes();
+            var outcomes = navigation.metrics().controllerOutcomes();
             assertEquals(1, outcomes.completed());
             assertEquals(1, outcomes.total());
             assertEquals(0.0, outcomes.stallRate());
@@ -385,30 +377,30 @@ class NavigationSystemTest {
             assertTrue(outcomes.travelling() <= outcomes.total());
 
             controller.close();
-            assertEquals(1, navigation.metricsSnapshot()
+            assertEquals(1, navigation.metrics()
                             .controllerOutcomes().total(),
                     "closing a finished navigation is not a second outcome");
 
-            EntityNavigationController unused = navigation.controller(entity);
+            EntityNavigationController unused = navigation.controller(entity, TestWorlds.MANUAL);
             unused.close();
-            assertEquals(1, navigation.metricsSnapshot()
+            assertEquals(1, navigation.metrics()
                             .controllerOutcomes().total(),
                     "a controller that never navigated has no outcome");
 
             EntityNavigationController abandoned =
-                    navigation.controller(entity);
+                    navigation.controller(entity, TestWorlds.MANUAL);
             abandoned.moveTo(new Pos(9.5, 40, 0.5));
             abandoned.close();
-            assertEquals(1, navigation.metricsSnapshot()
+            assertEquals(1, navigation.metrics()
                     .controllerOutcomes().cancelled());
 
             EntityCreature detached = new EntityCreature(EntityType.ZOMBIE);
-            EntityNavigationController orphan = navigation.controller(detached);
+            EntityNavigationController orphan = navigation.controller(detached, TestWorlds.MANUAL);
             orphan.moveTo(new Pos(1.5, 40, 1.5));
             assertEquals(NavigationState.FAILED, orphan.state());
-            assertEquals(1, navigation.metricsSnapshot()
+            assertEquals(1, navigation.metrics()
                     .controllerOutcomes().failed());
-            assertEquals(3, navigation.metricsSnapshot()
+            assertEquals(3, navigation.metrics()
                     .controllerOutcomes().total());
         }
     }
@@ -431,27 +423,24 @@ class NavigationSystemTest {
         SharedMeshPolicy adaptive = SharedMeshPolicy.builder()
                 .promotionRequests(2).retentionRequests(1).build();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.enabledWith(adaptive)).build()) {
-            SharedMeshPursuit seedOne = navigation.sharedMesh().pursue(
-                    seedActorOne, target, 1, 0);
-            SharedMeshPursuit seedTwo = navigation.sharedMesh().pursue(
-                    seedActorTwo, target, 1, 1);
+                .sharedMesh(adaptive).build())) {
+            SharedMeshPursuit seedOne = new SharedMeshPursuit(navigation, seedActorOne, target, 1, 0, MoveOptions.DEFAULT);
+            SharedMeshPursuit seedTwo = new SharedMeshPursuit(navigation, seedActorTwo, target, 1, 1, MoveOptions.DEFAULT);
             for (int tick = 2; tick < 200
                     && navigation.sharedMesh().status().regions()
                     .promotedRegions() == 0; tick++) {
                 seedOne.tick(1, tick);
                 seedTwo.tick(1, tick);
                 env.tick();
-                if (navigation.activeSearches() != 0
-                        || navigation.queuedSearches() != 0) Thread.sleep(1);
+                if (navigation.metrics().queue().activeSearches() != 0
+                        || navigation.metrics().queue().queuedSearches() != 0) Thread.sleep(1);
             }
             assertEquals(1, navigation.sharedMesh().status()
                     .regions().promotedRegions());
 
-            SharedMeshPursuit automatic = navigation.sharedMesh().pursue(
-                    actor, target, 1, 2);
+            SharedMeshPursuit automatic = new SharedMeshPursuit(navigation, actor, target, 1, 2, MoveOptions.DEFAULT);
             assertEquals(SharedMeshSource.SHARED_TARGET_FIELD,
                     automatic.source(), navigation.sharedMesh().status()
                             .regions()::toString);
@@ -494,17 +483,15 @@ class NavigationSystemTest {
         Instance instance = flatInstance(env);
         NavigationRequest request = crossingRequest(instance);
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8)
-                .sharedMesh(new SharedMeshOptions(false, seeding())).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             SharedMeshNavigation mesh = navigation.sharedMesh();
             assertFalse(mesh.enabled(),
                     "the mesh must never be reached without an opt-in");
 
             for (int actor = 0; actor < 4; actor++) {
                 SharedMeshHandle handle = mesh.plan(meshRequest(
-                        request, "mob-" + actor, actor,
-                        NavigationStrategy.PREFER_SHARED));
+                        request, "mob-" + actor, actor));
                 assertEquals(SharedMeshSource.UNSHARED_SEARCH,
                         handle.source());
                 assertTrue(handle.plan().join().usable());
@@ -517,45 +504,8 @@ class NavigationSystemTest {
             assertEquals(0.0, status.sharedHitRate());
             assertEquals(0, status.regions().regions(),
                     () -> "a disabled mesh retained state: " + status);
-            assertEquals(4, navigation.metricsSnapshot()
-                    .adaptiveSources().unsharedSearch());
-        }
-    }
-
-    @Test
-    void forcingIndividualKeepsOneRequestOffAWarmMesh(Env env) {
-        Instance instance = flatInstance(env);
-        NavigationRequest request = crossingRequest(instance);
-
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.enabledWith(seeding())).build()) {
-            SharedMeshNavigation mesh = navigation.sharedMesh();
-            mesh.plan(meshRequest(request, "seed-1", 0,
-                    NavigationStrategy.PREFER_SHARED)).plan().join();
-            mesh.plan(meshRequest(request, "seed-2", 1,
-                    NavigationStrategy.PREFER_SHARED)).plan().join();
-
-            SharedMeshHandle forced = mesh.plan(meshRequest(
-                    request, "forced", 2,
-                    NavigationStrategy.INDIVIDUAL_ONLY));
-            assertEquals(SharedMeshSource.UNSHARED_SEARCH,
-                    forced.source());
-            assertTrue(forced.plan().join().usable());
-
-            SharedMeshHandle shared = mesh.plan(meshRequest(
-                    request, "shared", 3, NavigationStrategy.PREFER_SHARED));
-            assertEquals(SharedMeshSource.SHARED_TARGET_FIELD,
-                    shared.source(),
-                    "forcing one request must not cool the mesh");
-
-            SharedMeshStatus status = mesh.status();
-            assertEquals(3, status.meshRequests());
-            assertEquals(1, status.sharedPlans());
-            assertEquals(1, status.bypassedRequests());
-            assertFalse(status.regionsExhausted());
-            forced.close();
-            shared.close();
+            assertEquals(4, navigation.metrics()
+                    .sharedMesh().unsharedSearch());
         }
     }
 
@@ -564,29 +514,28 @@ class NavigationSystemTest {
         Instance instance = flatInstance(env);
         NavigationRequest request = crossingRequest(instance);
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.enabledWith(seeding())).build()) {
+                .sharedMesh(seeding()).build())) {
             SharedMeshNavigation mesh = navigation.sharedMesh();
 
             SharedMeshHandle cold = mesh.plan(meshRequest(
-                    request, "seed-1", 0, NavigationStrategy.PREFER_SHARED));
+                    request, "seed-1", 0));
             assertEquals(SharedMeshSource.INDIVIDUAL_SEARCH,
                     cold.source(),
                     "preferring the mesh cannot conjure an uncertified plan");
             assertTrue(cold.plan().join().usable());
-            mesh.plan(meshRequest(request, "seed-2", 1,
-                    NavigationStrategy.PREFER_SHARED)).plan().join();
+            mesh.plan(meshRequest(request, "seed-2", 1)).plan().join();
 
             NavigationRequest moved = NavigationRequest.builder(instance,
                             new Pos(0.5000001, 40, 0.5),
                             new Pos(12.5, 40, 0.5),
                             EntityType.ZOMBIE.boundingBox(),
-                            BuiltinNavigationProfiles.forEntityType(
+                            NavigationProfile.of(
                                     EntityType.ZOMBIE))
                     .maxPathLength(32).build();
             SharedMeshHandle shifted = mesh.plan(meshRequest(
-                    moved, "shifted", 2, NavigationStrategy.PREFER_SHARED));
+                    moved, "shifted", 2));
             assertEquals(SharedMeshSource.PARITY_CERTIFICATION_SEARCH,
                     shifted.source(),
                     "a source the mesh holds no certificate for must search");
@@ -602,17 +551,14 @@ class NavigationSystemTest {
         Instance instance = flatInstance(env);
         NavigationRequest request = crossingRequest(instance);
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.enabledWith(seeding())).build()) {
+                .sharedMesh(seeding()).build())) {
             SharedMeshNavigation mesh = navigation.sharedMesh();
-            mesh.plan(meshRequest(request, "seed-1", 0,
-                    NavigationStrategy.PREFER_SHARED)).plan().join();
-            mesh.plan(meshRequest(request, "seed-2", 1,
-                    NavigationStrategy.PREFER_SHARED)).plan().join();
+            mesh.plan(meshRequest(request, "seed-1", 0)).plan().join();
+            mesh.plan(meshRequest(request, "seed-2", 1)).plan().join();
             assertEquals(SharedMeshSource.SHARED_TARGET_FIELD,
-                    mesh.plan(meshRequest(request, "shared", 2,
-                            NavigationStrategy.PREFER_SHARED)).source());
+                    mesh.plan(meshRequest(request, "shared", 2)).source());
             assertEquals(1, mesh.status().regions().promotedRegions());
 
             mesh.disable();
@@ -621,7 +567,7 @@ class NavigationSystemTest {
             assertEquals(0, mesh.status().regions().regions(),
                     "disabling must release every retained region");
             SharedMeshHandle switched = mesh.plan(meshRequest(
-                    request, "shared", 3, NavigationStrategy.PREFER_SHARED));
+                    request, "shared", 3));
             assertEquals(SharedMeshSource.UNSHARED_SEARCH,
                     switched.source(),
                     "the same call site must stop reaching the mesh");
@@ -631,7 +577,7 @@ class NavigationSystemTest {
 
             assertTrue(mesh.enabled());
             SharedMeshHandle restarted = mesh.plan(meshRequest(
-                    request, "shared", 4, NavigationStrategy.PREFER_SHARED));
+                    request, "shared", 4));
             assertEquals(SharedMeshSource.INDIVIDUAL_SEARCH,
                     restarted.source(),
                     "re-enabling starts cold, not from released regions");
@@ -646,9 +592,9 @@ class NavigationSystemTest {
         Instance instance = flatInstance(env);
         NavigationRequest request = crossingRequest(instance);
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.enabledWith(seeding())).build();
+                .sharedMesh(seeding()).build());
              AsyncEntityPathfindingService service =
                      new AsyncEntityPathfindingService(1, 8)) {
             NavigationPlan throughMesh =
@@ -661,7 +607,7 @@ class NavigationSystemTest {
                             throughCoordinator, throughMesh),
                     () -> "facade=" + throughMesh.nodes()
                             + " coordinator=" + throughCoordinator.nodes());
-            assertEquals(2, navigation.metricsSnapshot().searches().submitted(),
+            assertEquals(2, navigation.metrics().searches().submitted(),
                     "the replayed request must not have searched");
         }
     }
@@ -675,7 +621,7 @@ class NavigationSystemTest {
         return NavigationRequest.builder(instance,
                         new Pos(0.5, 40, 0.5), new Pos(12.5, 40, 0.5),
                         EntityType.ZOMBIE.boundingBox(),
-                        BuiltinNavigationProfiles.forEntityType(
+                        NavigationProfile.of(
                                 EntityType.ZOMBIE))
                 .maxPathLength(32).build();
     }
@@ -686,37 +632,33 @@ class NavigationSystemTest {
     }
 
     private static SharedMeshRequest meshRequest(
-            NavigationRequest request, Object actorKey, long tick,
-            NavigationStrategy strategy) {
+            NavigationRequest request, Object actorKey, long tick) {
         return SharedMeshRequest.builder(request)
                 .actor(actorKey).target("player")
-                .worldRevision(1).currentTick(tick)
-                .strategy(strategy).build();
+                .worldRevision(1).currentTick(tick).build();
     }
 
     @Test
-    void controllerBuilderAppliesEverySetting(Env env) {
+    void controllerConfigAppliesEverySetting(Env env) {
         Instance instance = TestWorlds.loadedFlat(env, 1);
         EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE,
                 new Pos(0.5, 41, 0.5));
         mob.setNoGravity(true);
         env.tick();
 
-        NavigationProfile flying = BuiltinNavigationProfiles
-                .forEntityType(EntityType.ZOMBIE)
-                .withNavigationType(NavigationMode.FLYING);
+        NavigationProfile flying = NavigationProfile.of(EntityType.ZOMBIE)
+                .toBuilder().mode(NavigationMode.FLYING).build();
         List<NavigationEvent> computed = new CopyOnWriteArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.eventNode().addListener(
                     PathComputedEvent.class, computed::add);
-            EntityNavigationController controller = navigation
-                    .controllerBuilder(mob)
+            EntityNavigationController controller = navigation.controller(mob, ControllerConfig.builder().autoTick(false)
                     .profile(flying)
                     .movementPerTick(0.3)
                     .executionMode(MovementExecutionMode.DIRECT_COLLISION)
                     .startNodeRandom(new SplittableRandom(7))
-                    .build();
+                    .build());
             controller.moveTo(new Pos(8.5, 43, 0.5));
             TestWorlds.awaitRoute(env, controller);
 
@@ -742,15 +684,16 @@ class NavigationSystemTest {
     }
 
     @Test
-    void controllerBuilderRejectsInvalidSettings(Env env) {
+    void controllerConfigRejectsInvalidSettings(Env env) {
         Instance instance = TestWorlds.loadedFlat(env, 0);
         EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE,
                 new Pos(0.5, 40, 0.5));
         try (NavigationSystem navigation = NavigationSystem.create()) {
             assertThrows(IllegalArgumentException.class,
-                    () -> navigation.controllerBuilder(null));
-            NavigationSystem.ControllerBuilder builder =
-                    navigation.controllerBuilder(mob);
+                    () -> navigation.controller(null));
+            assertThrows(IllegalArgumentException.class,
+                    () -> navigation.controller(mob, null));
+            ControllerConfig.Builder builder = ControllerConfig.builder();
             assertThrows(IllegalArgumentException.class,
                     () -> builder.profile(null));
             assertThrows(IllegalArgumentException.class,

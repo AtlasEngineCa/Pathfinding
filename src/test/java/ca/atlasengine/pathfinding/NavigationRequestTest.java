@@ -1,8 +1,7 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.ReturnRadiusInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.influence.ReturnRadiusInfluence;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
@@ -25,7 +24,7 @@ class NavigationRequestTest {
     private final Pos target = new Pos(8.5, 1, 0.5);
     private final BoundingBox box = new BoundingBox(0.6, 1.8, 0.6);
     private final NavigationProfile profile =
-            BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile.of(EntityType.ZOMBIE);
     private final EntityTraversalState swimming =
             new EntityTraversalState(
                     false, true, Set.of(), -64, 319, List.of());

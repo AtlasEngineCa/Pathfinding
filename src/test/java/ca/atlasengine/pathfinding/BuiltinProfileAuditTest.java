@@ -1,14 +1,13 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
-import ca.atlasengine.pathfinding.terrain.BuiltinMobProfiles;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
-import ca.atlasengine.pathfinding.terrain.TerrainType;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
+import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.instance.block.Block;
 import net.minestom.server.entity.EntityCreature;
@@ -34,168 +33,164 @@ class BuiltinProfileAuditTest {
         var creeper = new EntityCreature(EntityType.CREEPER);
         var zombie = new EntityCreature(EntityType.ZOMBIE);
         var finder = new EntityPathfinder();
-        var passive = BuiltinNavigationProfiles.forEntity(creeper);
-        assertEquals(3, passive.groundCapabilities().maxFallDistance());
+        var passive = NavigationProfile.of(creeper);
+        assertEquals(3, passive.maxFallDistance());
         assertFalse(finder.findPath(NavigationRequest.builder(world, start, goal,
                 creeper.getBoundingBox(), passive).build(), SearchControl.NONE).found());
 
         creeper.setHealth(10);
         creeper.setTarget(zombie);
-        var attacking = BuiltinNavigationProfiles.forEntity(creeper);
-        assertEquals(12, attacking.groundCapabilities().maxFallDistance());
+        var attacking = NavigationProfile.of(creeper);
+        assertEquals(12, attacking.maxFallDistance());
         assertTrue(finder.findPath(NavigationRequest.builder(world, start, goal,
                 creeper.getBoundingBox(), attacking).build(), SearchControl.NONE).found());
-        assertEquals(3, passive.groundCapabilities().maxFallDistance());
+        assertEquals(3, passive.maxFallDistance());
         creeper.setTarget(null);
-        assertSame(passive, BuiltinNavigationProfiles.forEntity(creeper));
+        assertSame(passive, NavigationProfile.of(creeper));
         zombie.setTarget(creeper);
         zombie.setHealth(1);
-        assertEquals(3, BuiltinNavigationProfiles.forEntity(zombie).groundCapabilities().maxFallDistance());
+        assertEquals(3, NavigationProfile.of(zombie).maxFallDistance());
     }
 
     @Test
     void constructorMalusOverridesAreExact() {
-        assertOverrides(MobTraversalProfile.ANIMAL,
+        assertOverrides(BuiltinMobProfiles.ANIMAL,
                 TerrainType.FIRE_IN_NEIGHBOR, 16,
                 TerrainType.FIRE, -1);
-        assertOverrides(MobTraversalProfile.WATER_ANIMAL,
+        assertOverrides(BuiltinMobProfiles.WATER_ANIMAL,
                 TerrainType.WATER, 0);
-        assertOverrides(MobTraversalProfile.NAUTILUS,
+        assertOverrides(BuiltinMobProfiles.NAUTILUS,
                 TerrainType.FIRE_IN_NEIGHBOR, 16,
                 TerrainType.FIRE, -1,
                 TerrainType.WATER, 0);
-        assertOverrides(MobTraversalProfile.PIGLIN,
+        assertOverrides(BuiltinMobProfiles.PIGLIN,
                 TerrainType.FIRE_IN_NEIGHBOR, 16,
                 TerrainType.FIRE, -1);
-        assertOverrides(MobTraversalProfile.ZOMBIFIED_PIGLIN,
+        assertOverrides(BuiltinMobProfiles.ZOMBIFIED_PIGLIN,
                 TerrainType.LAVA, 8);
-        assertOverrides(MobTraversalProfile.BLAZE,
+        assertOverrides(BuiltinMobProfiles.BLAZE,
                 TerrainType.WATER, -1,
                 TerrainType.LAVA, 8,
                 TerrainType.FIRE_IN_NEIGHBOR, 0,
                 TerrainType.FIRE, 0);
-        assertOverrides(MobTraversalProfile.STRIDER,
+        assertOverrides(BuiltinMobProfiles.STRIDER,
                 TerrainType.WATER, -1,
                 TerrainType.LAVA, 0,
                 TerrainType.FIRE_IN_NEIGHBOR, 0,
                 TerrainType.FIRE, 0);
-        assertOverrides(MobTraversalProfile.COPPER_GOLEM,
+        assertOverrides(BuiltinMobProfiles.COPPER_GOLEM,
                 TerrainType.FIRE_IN_NEIGHBOR, 16,
                 TerrainType.DAMAGING_IN_NEIGHBOR, 16,
                 TerrainType.FIRE, -1);
-        assertOverrides(MobTraversalProfile.BREEZE,
+        assertOverrides(BuiltinMobProfiles.BREEZE,
                 TerrainType.ON_TOP_OF_TRAPDOOR, -1,
                 TerrainType.FIRE, -1);
     }
 
     @Test
     void inheritedAnimalOverridesAreNotAppliedToUnrelatedAquaticMobs() {
-        assertEquals(16, MobTraversalProfile.NAUTILUS.malus(TerrainType.FIRE_IN_NEIGHBOR));
-        assertEquals(8, MobTraversalProfile.WATER_ANIMAL.malus(TerrainType.FIRE_IN_NEIGHBOR));
-        assertEquals(-1, MobTraversalProfile.NAUTILUS.malus(TerrainType.FIRE));
-        assertEquals(16, MobTraversalProfile.WATER_ANIMAL.malus(TerrainType.FIRE));
-        assertFalse(MobTraversalProfile.WATER_ANIMAL.canPassDoors());
-        assertFalse(MobTraversalProfile.NAUTILUS.canPassDoors());
+        assertEquals(16, BuiltinMobProfiles.NAUTILUS.terrainCost(TerrainType.FIRE_IN_NEIGHBOR));
+        assertEquals(8, BuiltinMobProfiles.WATER_ANIMAL.terrainCost(TerrainType.FIRE_IN_NEIGHBOR));
+        assertEquals(-1, BuiltinMobProfiles.NAUTILUS.terrainCost(TerrainType.FIRE));
+        assertEquals(16, BuiltinMobProfiles.WATER_ANIMAL.terrainCost(TerrainType.FIRE));
+        assertFalse(BuiltinMobProfiles.WATER_ANIMAL.canPassDoors());
+        assertFalse(BuiltinMobProfiles.NAUTILUS.canPassDoors());
     }
 
     @Test
     void floatGoalCapabilityIsOnlyPresentForMobsThatInstallIt() {
-        assertFalse(MobTraversalProfile.ANIMAL.canFloat());
-        assertTrue(MobTraversalProfile.FLOATING_ANIMAL.canFloat());
-        assertFalse(MobTraversalProfile.FROG.canFloat());
-        assertFalse(MobTraversalProfile.TURTLE.canFloat());
-        assertFalse(MobTraversalProfile.AXOLOTL.canFloat());
-        assertTrue(MobTraversalProfile.FOX.canFloat());
-        assertTrue(MobTraversalProfile.BEE.canFloat());
-        assertTrue(MobTraversalProfile.WOLF.canFloat());
-        assertTrue(MobTraversalProfile.CHICKEN.canFloat());
-        assertTrue(MobTraversalProfile.ALLAY.canFloat());
-        assertTrue(MobTraversalProfile.WITHER.canFloat());
-        assertTrue(MobTraversalProfile.VEX.canFloat());
-        assertTrue(MobTraversalProfile.HAPPY_GHAST.canFloat());
+        assertFalse(BuiltinMobProfiles.ANIMAL.canFloat());
+        assertTrue(BuiltinMobProfiles.FLOATING_ANIMAL.canFloat());
+        assertFalse(BuiltinMobProfiles.FROG.canFloat());
+        assertFalse(BuiltinMobProfiles.TURTLE.canFloat());
+        assertFalse(BuiltinMobProfiles.AXOLOTL.canFloat());
+        assertTrue(BuiltinMobProfiles.FOX.canFloat());
+        assertTrue(BuiltinMobProfiles.BEE.canFloat());
+        assertTrue(BuiltinMobProfiles.WOLF.canFloat());
+        assertTrue(BuiltinMobProfiles.CHICKEN.canFloat());
+        assertTrue(BuiltinMobProfiles.ALLAY.canFloat());
+        assertTrue(BuiltinMobProfiles.WITHER.canFloat());
+        assertTrue(BuiltinMobProfiles.VEX.canFloat());
+        assertTrue(BuiltinMobProfiles.HAPPY_GHAST.canFloat());
     }
 
     @Test
     void everyStaticDoorAndFenceAssignmentIsRepresented() {
-        assertTrue(MobTraversalProfile.VILLAGER.canOpenDoors());
-        assertTrue(MobTraversalProfile.PIGLIN.canOpenDoors());
-        assertTrue(MobTraversalProfile.COPPER_GOLEM.canOpenDoors());
-        assertFalse(MobTraversalProfile.DEFAULT.canOpenDoors());
-        assertTrue(MobTraversalProfile.CAMEL.canWalkOverFences());
-        assertFalse(MobTraversalProfile.ANIMAL.canWalkOverFences());
+        assertTrue(BuiltinMobProfiles.VILLAGER.canOpenDoors());
+        assertTrue(BuiltinMobProfiles.PIGLIN.canOpenDoors());
+        assertTrue(BuiltinMobProfiles.COPPER_GOLEM.canOpenDoors());
+        assertFalse(NavigationProfile.DEFAULT.canOpenDoors());
+        assertTrue(BuiltinMobProfiles.CAMEL.canWalkOverFences());
+        assertFalse(BuiltinMobProfiles.ANIMAL.canWalkOverFences());
     }
 
     @Test
     void allSpecializedEntityMappingsMatchExpectedBehaviorFamilies() {
-        assertProfile(MobTraversalProfile.FLOATING_ANIMAL,
+        assertProfile(BuiltinMobProfiles.FLOATING_ANIMAL,
                 EntityType.COW, EntityType.SHEEP, EntityType.PIG, EntityType.HORSE,
                 EntityType.DONKEY, EntityType.MULE, EntityType.RABBIT,
                 EntityType.ARMADILLO, EntityType.LLAMA, EntityType.TRADER_LLAMA,
                 EntityType.MOOSHROOM, EntityType.CAT, EntityType.OCELOT,
                 EntityType.PANDA, EntityType.POLAR_BEAR, EntityType.SKELETON_HORSE,
                 EntityType.ZOMBIE_HORSE);
-        assertProfile(MobTraversalProfile.ANIMAL, EntityType.HOGLIN);
-        assertProfile(MobTraversalProfile.CAMEL, EntityType.CAMEL, EntityType.CAMEL_HUSK);
-        assertProfile(MobTraversalProfile.PIGLIN, EntityType.PIGLIN, EntityType.PIGLIN_BRUTE);
-        assertProfile(MobTraversalProfile.NAUTILUS, EntityType.NAUTILUS,
+        assertProfile(BuiltinMobProfiles.ANIMAL, EntityType.HOGLIN);
+        assertProfile(BuiltinMobProfiles.CAMEL, EntityType.CAMEL, EntityType.CAMEL_HUSK);
+        assertProfile(BuiltinMobProfiles.PIGLIN, EntityType.PIGLIN, EntityType.PIGLIN_BRUTE);
+        assertProfile(BuiltinMobProfiles.NAUTILUS, EntityType.NAUTILUS,
                 EntityType.ZOMBIE_NAUTILUS);
-        assertProfile(MobTraversalProfile.FLOATING_DEFAULT,
+        assertProfile(BuiltinMobProfiles.FLOATING_DEFAULT,
                 EntityType.SLIME, EntityType.MAGMA_CUBE, EntityType.SULFUR_CUBE,
                 EntityType.SPIDER, EntityType.CAVE_SPIDER, EntityType.CREEPER);
-        assertProfile(MobTraversalProfile.ALLAY, EntityType.ALLAY);
-        assertProfile(MobTraversalProfile.WITHER, EntityType.WITHER);
-        assertProfile(MobTraversalProfile.VEX, EntityType.VEX);
-        assertProfile(MobTraversalProfile.HAPPY_GHAST, EntityType.HAPPY_GHAST);
+        assertProfile(BuiltinMobProfiles.ALLAY, EntityType.ALLAY);
+        assertProfile(BuiltinMobProfiles.WITHER, EntityType.WITHER);
+        assertProfile(BuiltinMobProfiles.VEX, EntityType.VEX);
+        assertProfile(BuiltinMobProfiles.HAPPY_GHAST, EntityType.HAPPY_GHAST);
     }
 
     @Test
     void navigationFactoryFlagsAndFamiliesAreExactForAuditedMobs() {
-        assertFalse(BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE)
-                .groundCapabilities().climbables().enabled());
-        assertFalse(BuiltinNavigationProfiles.forEntityType(EntityType.HORSE)
-                .groundCapabilities().climbables().enabled(),
+        assertFalse(NavigationProfile.of(EntityType.ZOMBIE).climbables().enabled());
+        assertFalse(NavigationProfile.of(EntityType.HORSE).climbables().enabled(),
                 "horses override LivingEntity.onClimbable to false");
-        assertFalse(BuiltinNavigationProfiles.forEntityType(EntityType.SPIDER)
-                .groundCapabilities().climbables().enabled(),
+        assertFalse(NavigationProfile.of(EntityType.SPIDER).climbables().enabled(),
                 "spiders use collision wall climbing, not ladder graph edges");
         assertEquals(NavigationMode.WATER,
-                BuiltinNavigationProfiles.forEntityType(EntityType.NAUTILUS).mode());
+                NavigationProfile.of(EntityType.NAUTILUS).mode());
         assertEquals(NavigationMode.GROUND,
-                BuiltinNavigationProfiles.forEntityType(EntityType.SQUID).mode(),
+                NavigationProfile.of(EntityType.SQUID).mode(),
                 "Squid inherits Mob's ground navigation; its swim movement is not path navigation");
         assertEquals(NavigationMode.GROUND,
-                BuiltinNavigationProfiles.forEntityType(EntityType.GLOW_SQUID).mode(),
+                NavigationProfile.of(EntityType.GLOW_SQUID).mode(),
                 "Glow squid inherits squid's non-navigation aquatic movement");
         assertEquals(NavigationMode.FLYING,
-                BuiltinNavigationProfiles.forEntityType(EntityType.ALLAY).mode());
+                NavigationProfile.of(EntityType.ALLAY).mode());
         assertEquals(NavigationMode.GROUND,
-                BuiltinNavigationProfiles.forEntityType(EntityType.VEX).mode(),
+                NavigationProfile.of(EntityType.VEX).mode(),
                 "Vex flies through its move control but does not install FlyingPathNavigation");
-        assertFalse(BuiltinNavigationProfiles.forEntityType(EntityType.COD)
-                .mobProfile().canPassDoors());
-        assertTrue(BuiltinNavigationProfiles.forEntityType(EntityType.COD)
+        assertFalse(NavigationProfile.of(EntityType.COD).canPassDoors());
+        assertTrue(NavigationProfile.of(EntityType.COD)
                 .directPathIgnoresFluids());
-        assertFalse(BuiltinNavigationProfiles.forEntityType(EntityType.BEE)
+        assertFalse(NavigationProfile.of(EntityType.BEE)
                 .directPathIgnoresFluids());
 
         NavigationProfile camelHusk =
-                BuiltinNavigationProfiles.forEntityType(EntityType.CAMEL_HUSK);
-        assertEquals(1.5, camelHusk.groundCapabilities().maxStepHeight());
-        assertTrue(camelHusk.mobProfile().canWalkOverFences());
+                NavigationProfile.of(EntityType.CAMEL_HUSK);
+        assertEquals(1.5, camelHusk.maxStepHeight());
+        assertTrue(camelHusk.canWalkOverFences());
 
         assertEquals(NavigationMode.GROUND,
-                BuiltinNavigationProfiles.forEntityType(EntityType.HAPPY_GHAST)
+                NavigationProfile.of(EntityType.HAPPY_GHAST)
                         .mode(),
                 "type-only selection represents the default adult state");
         EntityCreature ghast = new EntityCreature(EntityType.HAPPY_GHAST);
         assertEquals(NavigationMode.GROUND,
-                BuiltinNavigationProfiles.forEntity(ghast).mode());
-        assertFalse(BuiltinNavigationProfiles.forEntity(ghast)
+                NavigationProfile.of(ghast).mode());
+        assertFalse(NavigationProfile.of(ghast)
                 .directPathIgnoresFluids());
         ((AgeableMobMeta) ghast.getEntityMeta()).setBaby(true);
         assertEquals(NavigationMode.FLYING,
-                BuiltinNavigationProfiles.forEntity(ghast).mode());
-        assertFalse(BuiltinNavigationProfiles.forEntity(ghast)
+                NavigationProfile.of(ghast).mode());
+        assertFalse(NavigationProfile.of(ghast)
                 .directPathIgnoresFluids());
         assertEquals(48, BuiltinNavigationProfiles.requiredPathLength(ghast));
         assertEquals(48, BuiltinNavigationProfiles.requiredPathLength(
@@ -216,41 +211,42 @@ class BuiltinProfileAuditTest {
                 new EntityCreature(EntityType.ZOMBIE)));
 
         NavigationProfile sniffer =
-                BuiltinNavigationProfiles.forEntityType(EntityType.SNIFFER);
-        assertEquals(-1, sniffer.mobProfile().malus(TerrainType.WATER));
+                NavigationProfile.of(EntityType.SNIFFER);
+        assertEquals(-1, sniffer.terrainCost(TerrainType.WATER));
         assertEquals(0, BuiltinNavigationProfiles.withLiveTerrainState(
-                sniffer, EntityType.SNIFFER, true, false)
-                .mobProfile().malus(TerrainType.WATER));
+                sniffer, EntityType.SNIFFER, true, false).terrainCost(TerrainType.WATER));
         assertEquals(0, BuiltinNavigationProfiles.withLiveTerrainState(
-                sniffer, EntityType.SNIFFER, false, true)
-                .mobProfile().malus(TerrainType.WATER));
+                sniffer, EntityType.SNIFFER, false, true).terrainCost(TerrainType.WATER));
         assertSame(sniffer, BuiltinNavigationProfiles.withLiveTerrainState(
                 sniffer, EntityType.SNIFFER, false, false));
-        assertEquals(-1, sniffer.mobProfile().malus(TerrainType.WATER),
+        assertEquals(-1, sniffer.terrainCost(TerrainType.WATER),
                 "request snapshots must not mutate the baseline profile");
 
         NavigationProfile rider =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         NavigationProfile striderRider =
                 BuiltinNavigationProfiles.withVehicleTerrainProfile(
                         rider, EntityType.STRIDER);
-        assertSame(MobTraversalProfile.STRIDER, striderRider.mobProfile());
-        assertEquals(0, striderRider.mobProfile().malus(TerrainType.LAVA));
+        assertEquals(BuiltinMobProfiles.STRIDER.terrainCosts(), striderRider.terrainCosts());
+        assertTrue(striderRider.standsOnLava());
+        assertEquals(rider.maxFallDistance(), striderRider.maxFallDistance(),
+                "the rider keeps its own body");
+        assertEquals(0, striderRider.terrainCost(TerrainType.LAVA));
         assertSame(rider, BuiltinNavigationProfiles.withVehicleTerrainProfile(
                 rider, EntityType.HORSE));
     }
 
-    private static void assertProfile(MobTraversalProfile expected, EntityType... types) {
+    private static void assertProfile(NavigationProfile expected, EntityType... types) {
         for (EntityType type : types) {
             assertSame(expected, BuiltinMobProfiles.forEntityType(type), type.key().asString());
         }
     }
 
-    private static void assertOverrides(MobTraversalProfile profile, Object... entries) {
+    private static void assertOverrides(NavigationProfile profile, Object... entries) {
         var expected = new java.util.EnumMap<TerrainType, Double>(TerrainType.class);
         for (int i = 0; i < entries.length; i += 2) {
             expected.put((TerrainType) entries[i], ((Number) entries[i + 1]).doubleValue());
         }
-        assertEquals(Map.copyOf(expected), profile.overrides(), profile.name());
+        assertEquals(Map.copyOf(expected), profile.terrainCosts(), profile.toString());
     }
 }

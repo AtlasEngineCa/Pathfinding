@@ -1,12 +1,11 @@
 package ca.atlasengine.pathfinding;
 
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -167,8 +166,8 @@ class ShapedGeometryAxisSweepTest {
         }
         assertEquals(34, rails.size());
 
-        MobTraversalProfile grounded = MobTraversalProfile.DEFAULT;
-        MobTraversalProfile riding = MobTraversalProfile.builder("riding")
+        NavigationProfile grounded = NavigationProfile.DEFAULT;
+        NavigationProfile riding = NavigationProfile.builder()
                 .currentlyOnRail(true).build();
         for (Block rail : rails) {
             assertEquals(TerrainType.RAIL, TerrainClassifier.raw(rail),
@@ -230,8 +229,8 @@ class ShapedGeometryAxisSweepTest {
 
     @Test
     void ladderAnchorsHangOnTheFreeSideForAllFourFacings() {
-        GroundCapabilities climbing = GroundCapabilities.STANDARD
-                .withClimbables(ClimbableCapabilities.STANDARD);
+        NavigationProfile climbing = NavigationProfile.DEFAULT
+                .toBuilder().climbables(ClimbableCapabilities.STANDARD).build();
         Map<String, int[]> free = Map.of(
                 "north", new int[]{0, -1}, "south", new int[]{0, 1},
                 "east", new int[]{1, 0}, "west", new int[]{-1, 0});
@@ -239,7 +238,7 @@ class ShapedGeometryAxisSweepTest {
             TestWorld world = ladderTower(facing, 4);
             PathResult result = GroundSearches.find(world, new Pos(0.5 + free.get(facing)[0],
                             1, 0.5 + free.get(facing)[1]), new Pos(0.5, 4,
-                                    0.5), STANDARD, MobTraversalProfile.DEFAULT, 24, 8, climbing,
+                                    0.5), STANDARD, NavigationProfile.DEFAULT, 24, 8, climbing,
                                     SearchControl.NONE);
             assertTrue(result.found(), () -> "no climb for " + facing);
             List<PathNode> climbs = result.nodes().stream().filter(node ->
@@ -288,14 +287,14 @@ class ShapedGeometryAxisSweepTest {
     }
 
     private PathResult crossLane(Block fixture, int dy, double width) {
-        return crossLane(fixture, dy, width, MobTraversalProfile.DEFAULT);
+        return crossLane(fixture, dy, width, NavigationProfile.DEFAULT);
     }
 
     private PathResult crossLane(Block fixture, int dy, double width,
-                                 MobTraversalProfile profile) {
+                                 NavigationProfile profile) {
         return GroundSearches.find(corridor(fixture, dy), new Pos(0.5, 1, 0.5),
                 new Pos(5.5, 1, 0.5), new BoundingBox(width, 1.95, width), profile, 32, 8,
-                GroundCapabilities.STANDARD, SearchControl.NONE);
+                NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     /** Sealed one-wide corridor: a refused cell has no detour around it. */

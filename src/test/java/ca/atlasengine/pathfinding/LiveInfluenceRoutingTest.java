@@ -1,20 +1,17 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.influence.BlockAvoidanceInfluence;
-import ca.atlasengine.pathfinding.influence.EntityFearInfluence;
-import ca.atlasengine.pathfinding.influence.EntitySnapshot;
+import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
+import ca.atlasengine.pathfinding.internal.influence.BlockAvoidanceInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntityFearInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntitySnapshot;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -38,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class LiveInfluenceRoutingTest {
     private static final BoundingBox BOX = new BoundingBox(0.6, 1.8, 0.6);
     private static final NavigationProfile ZOMBIE =
-            BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile.of(EntityType.ZOMBIE);
     private final EntityPathfinder pathfinder = new EntityPathfinder();
 
     /**
@@ -99,7 +96,7 @@ class LiveInfluenceRoutingTest {
                         node.graphX() == 5 && node.graphZ() == 0),
                 () -> "the influence, not the profile, must forbid the "
                         + "flower: " + straight.nodes());
-        assertEquals(0, MobTraversalProfile.DEFAULT.malus(TerrainType.WALKABLE));
+        assertEquals(0, NavigationProfile.DEFAULT.terrainCost(TerrainType.WALKABLE));
     }
 
     /**
@@ -109,8 +106,7 @@ class LiveInfluenceRoutingTest {
      */
     @Test
     void influencesDoNotDisturbWaterSurfaceStartNormalization() {
-        NavigationInfluence faraway = new NavigationZoneInfluence(
-                new Vec(40, 0, 40), new Vec(42, 2, 42), true, 0, "far_away");
+        NavigationInfluence faraway = new NavigationZoneInfluence(new NavigationArea(new Vec(40, 0, 40), new Vec(42, 2, 42)), true, 0);
 
         PathResult plain = swim(pool(), List.of());
         PathResult influenced = swim(pool(), List.of(faraway));
@@ -142,12 +138,11 @@ class LiveInfluenceRoutingTest {
 
     private PathResult swim(TestWorld world,
                             List<NavigationInfluence> influences) {
-        MobTraversalProfile floating = MobTraversalProfile.builder("floating")
-                .malus(TerrainType.WATER, 0)
+        NavigationProfile floating = NavigationProfile.builder()
+                .terrainCost(TerrainType.WATER, 0)
                 .canFloat(true)
                 .build();
-        NavigationProfile profile = NavigationProfile.builder(NavigationMode.GROUND, floating,
-                GroundCapabilities.STANDARD).build();
+        NavigationProfile profile = floating.toBuilder().build();
         return pathfinder.findPath(NavigationRequest.builder(
                                 world, new Pos(0.5, 1.2, 0.5),
                                 new Pos(4.5, 3, 0.5), BOX, profile)

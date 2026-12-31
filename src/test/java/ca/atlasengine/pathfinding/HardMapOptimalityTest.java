@@ -1,10 +1,9 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.instance.block.Block;
@@ -47,8 +46,8 @@ class HardMapOptimalityTest {
             assertTrue(Double.isFinite(expected), "oracle fixture has no route");
 
             PathResult result = GroundSearches.find(world, new Pos(start.x + volume * 0.5, 1,
-                            start.z + volume * 0.5), new Pos(goal.x, 1, goal.z), box, MobTraversalProfile.DEFAULT, 160, 8,
-                            GroundCapabilities.STANDARD, SearchControl.NONE);
+                            start.z + volume * 0.5), new Pos(goal.x, 1, goal.z), box, NavigationProfile.DEFAULT, 160, 8,
+                            NavigationProfile.DEFAULT, SearchControl.NONE);
 
             assertTrue(result.found(),
                     () -> "width=" + width + ", nodes=" + result.nodes());

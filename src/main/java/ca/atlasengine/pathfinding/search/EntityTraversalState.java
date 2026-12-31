@@ -11,15 +11,15 @@ import java.util.Set;
 import static ca.atlasengine.pathfinding.internal.Points.finite;
 
 /**
- * Immutable live-entity facts consumed by navigation evaluators.
+ * What a search needs to know about an entity beyond its position.
+ * {@link NavigationRequest#forEntity} fills it in.
  *
- * <p>These values must be snapshotted on the entity tick thread before an
- * asynchronous search. Worker threads never inspect or mutate the entity.</p>
- *
- * <p>Build heights are inclusive block coordinates. Flying and swimming
- * routes keep the complete body within these limits. A body may touch the
- * upper surface of the highest block. A starting body outside the limits
- * yields {@link ca.atlasengine.pathfinding.result.PathStatus#INVALID_REQUEST}.</p>
+ * @param onGround                   whether it stands on something
+ * @param inWater                    whether its feet are in water
+ * @param standableFluids            fluids it walks on, such as lava for striders
+ * @param minBuildHeight             the lowest block of the world
+ * @param maxBuildHeight             the highest block of the world
+ * @param pathfindingStartCandidates other blocks to start from if the entity's own will not do
  */
 public record EntityTraversalState(
         boolean onGround,
@@ -29,11 +29,12 @@ public record EntityTraversalState(
         int maxBuildHeight,
         List<Point> pathfindingStartCandidates
 ) {
-    /** Generous ceiling preventing target-normalization scans from becoming unbounded. */
+    /** The tallest world a search accepts, in blocks. */
     public static final int MAX_BUILD_HEIGHT_SPAN = 4096;
     public static final int OVERWORLD_MIN_BUILD_HEIGHT = -64;
     public static final int OVERWORLD_MAX_BUILD_HEIGHT = 319;
 
+    /** Standing on dry ground in an overworld-sized world. */
     public static final EntityTraversalState GROUNDED =
             new EntityTraversalState(
                     true, false, Set.of(), OVERWORLD_MIN_BUILD_HEIGHT,
@@ -61,7 +62,7 @@ public record EntityTraversalState(
         }
     }
 
-    /** Identity comparison, so a fluid's level never changes the answer. */
+    /** Whether the entity walks on this fluid, at any level. */
     public boolean canStandOn(Block block) {
         if (!block.liquid()) return false;
         for (Block fluid : standableFluids) {

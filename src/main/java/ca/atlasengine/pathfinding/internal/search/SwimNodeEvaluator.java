@@ -3,7 +3,7 @@ package ca.atlasengine.pathfinding.internal.search;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
@@ -95,7 +95,7 @@ public final class SwimNodeEvaluator extends SpatialNodeEvaluator {
     private float entryCost(TerrainType type) {
         boolean swimmable = type == TerrainType.WATER
                 || type == TerrainType.BREACH && request.profile().allowBreaching();
-        return swimmable ? (float) mobProfile.malus(type) : -1;
+        return swimmable ? (float) mobProfile.terrainCost(type) : -1;
     }
 
     private static SearchNode enter(SearchNode node, TerrainType type, float cost) {

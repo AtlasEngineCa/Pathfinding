@@ -1,6 +1,6 @@
 package ca.atlasengine.pathfinding.internal;
 
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.instance.block.Block;

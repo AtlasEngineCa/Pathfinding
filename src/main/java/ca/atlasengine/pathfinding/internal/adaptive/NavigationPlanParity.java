@@ -17,6 +17,12 @@ public final class NavigationPlanParity {
     private NavigationPlanParity() {
     }
 
+    /** The same path, for a request whose target differs in ways that no search can tell. */
+    public static NavigationPlan withTarget(NavigationPlan plan, Point target) {
+        return plan.target().equals(target) ? plan
+                : new NavigationPlan(plan.start(), target, plan.boundingBox(), plan.profile(), plan.result());
+    }
+
     public static boolean requestCompatible(NavigationRequest request, NavigationPlan plan) {
         return request != null && plan != null && plan.usable()
                 && request.boundingBox().equals(plan.boundingBox())

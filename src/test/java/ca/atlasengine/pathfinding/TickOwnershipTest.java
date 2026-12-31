@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPursuit;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityCreature;
@@ -39,7 +38,7 @@ class TickOwnershipTest {
                             + "it holds");
         }
         for (String query : new String[]{
-                "state", "nodes", "generation", "spliceCounts"}) {
+                "state", "nodes", "targetUnreachable"}) {
             assertDoesNotThrow(
                     () -> SharedMeshPursuit.class.getMethod(query),
                     () -> "a pursuit must still report " + query
@@ -57,32 +56,32 @@ class TickOwnershipTest {
         target.setInstance(instance, new Pos(8.5, 40, 0.5)).join();
         env.tick();
 
-        try (NavigationSystem system = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).movementPerTick(0.2).build()) {
+        try (NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).controllerDefaults(ControllerConfig.builder().movementPerTick(0.2).build()).build())) {
             SharedMeshPursuit pursuit =
-                    system.sharedMesh().pursue(actor, target, 1, 0);
+                    new SharedMeshPursuit(system, actor, target, 1, 0, MoveOptions.DEFAULT);
             // The pursuit submits on construction, and this system admits one
             // controller search at a time, so a replan issued while that first
             // search still runs is correctly held by the admission layer and
             // never reaches the counter read below. Settling first measures the
             // pursuit's decision to replan rather than the scheduler's timing.
             settle(system);
-            long before = system.metricsSnapshot().searches().submitted();
+            long before = system.metrics().searches().submitted();
 
             pursuit.tick(2, 1);
-            long once = system.metricsSnapshot().searches().submitted() - before;
+            long once = system.metrics().searches().submitted() - before;
             assertTrue(once > 0, "a changed world must replan on its own tick");
 
             settle(system);
             pursuit.tick(3, 1);
-            long twice = system.metricsSnapshot().searches().submitted() - before;
+            long twice = system.metrics().searches().submitted() - before;
             assertEquals(once, twice,
                     "the same tick id drove the pursuit a second time");
 
             // The revision the swallowed call carried is not lost: the next
             // genuine tick still sees the world it announced.
             pursuit.tick(3, 2);
-            assertTrue(system.metricsSnapshot().searches().submitted() - before
+            assertTrue(system.metrics().searches().submitted() - before
                             > twice,
                     "a revision announced twice in one tick was dropped");
             pursuit.close();
@@ -98,10 +97,10 @@ class TickOwnershipTest {
      */
     private static void settle(NavigationSystem system) {
         long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (system.metricsSnapshot().searches().inFlight() > 0) {
+        while (system.metrics().searches().inFlight() > 0) {
             if (System.nanoTime() > deadline) {
                 fail("searches did not settle: "
-                        + system.metricsSnapshot().searches());
+                        + system.metrics().searches());
             }
             Thread.onSpinWait();
         }

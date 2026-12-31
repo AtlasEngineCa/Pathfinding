@@ -4,9 +4,9 @@ import ca.atlasengine.pathfinding.internal.Footprint;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
@@ -50,8 +50,8 @@ public final class FlyNodeEvaluator extends SpatialNodeEvaluator {
         this.hazards = new GroundHazards(minY, maxY, request.start().blockY());
         this.cellCache = (width > 1 || height > 1 || depth > 1) ? new SpatialCellCache() : null;
         this.opensBlocks = mobProfile.canPassDoors() && mobProfile.blockManipulation().enabled();
-        this.negativeBlocksVolume = mobProfile.malus(TerrainType.FENCE) < 0
-                && mobProfile.malus(TerrainType.UNPASSABLE_RAIL) < 0;
+        this.negativeBlocksVolume = mobProfile.terrainCost(TerrainType.FENCE) < 0
+                && mobProfile.terrainCost(TerrainType.UNPASSABLE_RAIL) < 0;
     }
 
     @Override
@@ -59,7 +59,7 @@ public final class FlyNodeEvaluator extends SpatialNodeEvaluator {
         SearchNode node = node(startPoint());
         cachedType(node);
         node.type = node.classifiedType;
-        node.malus = (float) mobProfile.malus(node.type);
+        node.malus = (float) mobProfile.terrainCost(node.type);
         return node;
     }
 
@@ -79,7 +79,7 @@ public final class FlyNodeEvaluator extends SpatialNodeEvaluator {
         if (existing != null) return accepted(existing);
         // Classified before a node exists, so a refused cell allocates nothing.
         TerrainType type = volumeTypeAt(x, y, z, negativeBlocksVolume);
-        float cost = (float) mobProfile.malus(type);
+        float cost = (float) mobProfile.terrainCost(type);
         if (cost < 0) return null;
         SearchNode created = node(x, y, z);
         created.classifiedType = type;
@@ -90,7 +90,7 @@ public final class FlyNodeEvaluator extends SpatialNodeEvaluator {
     @Override
     SearchNode accepted(SearchNode node) {
         TerrainType type = cachedType(node);
-        float cost = (float) mobProfile.malus(type);
+        float cost = (float) mobProfile.terrainCost(type);
         if (cost < 0) {
             node.malus = -1;
             return null;
@@ -171,7 +171,7 @@ public final class FlyNodeEvaluator extends SpatialNodeEvaluator {
     }
 
     private boolean canStartAt(Point point) {
-        return fitsHeight(point.blockY()) && mobProfile.malus(cachedType(node(point))) >= 0;
+        return fitsHeight(point.blockY()) && mobProfile.terrainCost(cachedType(node(point))) >= 0;
     }
 
     @Override
@@ -192,7 +192,7 @@ public final class FlyNodeEvaluator extends SpatialNodeEvaluator {
         TerrainType anchor = resting(
                 flightCell(minX, minY, minZ, classification), minX, minY, minZ, minX, minY, minZ);
         TerrainType first = TerrainClassifier.transform(anchor, mobProfile);
-        if (earlyReject && mobProfile.malus(first) < 0) return first;
+        if (earlyReject && mobProfile.terrainCost(first) < 0) return first;
         int typesMask = 1 << first.ordinal();
         boolean mixed = false;
         int scanned = 0;
@@ -209,7 +209,7 @@ public final class FlyNodeEvaluator extends SpatialNodeEvaluator {
                     TerrainType cell = TerrainClassifier.transform(resting(
                             flightCell(x, y, minZ + dz, classification), minX, minY, minZ, x, y, minZ + dz),
                             mobProfile);
-                    if (earlyReject && mobProfile.malus(cell) < 0) return cell;
+                    if (earlyReject && mobProfile.terrainCost(cell) < 0) return cell;
                     if (cell != first) {
                         mixed = true;
                         typesMask |= 1 << cell.ordinal();

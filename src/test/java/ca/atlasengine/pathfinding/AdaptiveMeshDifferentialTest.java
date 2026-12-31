@@ -1,25 +1,19 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshHandle;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshRetention;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
-import ca.atlasengine.pathfinding.influence.AllowedNavigationAreas;
-import ca.atlasengine.pathfinding.influence.BlockAvoidanceInfluence;
-import ca.atlasengine.pathfinding.influence.EntityFearInfluence;
-import ca.atlasengine.pathfinding.influence.EntitySnapshot;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.influence.ReturnRadiusInfluence;
 import ca.atlasengine.pathfinding.internal.adaptive.NavigationPlanParity;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshCoordinator;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshHandle;
+import ca.atlasengine.pathfinding.internal.influence.AllowedNavigationAreas;
+import ca.atlasengine.pathfinding.internal.influence.BlockAvoidanceInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntityFearInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntitySnapshot;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
+import ca.atlasengine.pathfinding.internal.influence.ReturnRadiusInfluence;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -439,7 +433,7 @@ class AdaptiveMeshDifferentialTest {
     private static NavigationInfluence toll(Point centre, double penalty) {
         return NavigationInfluence.keyed(
                 (blocks, point, box) -> point.distance(centre) > 6
-                        ? InfluenceResult.penalty(penalty, "toll")
+                        ? InfluenceResult.penalty(penalty)
                         : InfluenceResult.NONE,
                 List.of("toll", centre, penalty));
     }
@@ -461,7 +455,7 @@ class AdaptiveMeshDifferentialTest {
     void equalSizedFootprintsWithDifferentAnchorsNeverShareCertifiedPlans() {
         TestWorld world = new TestWorld().floor(0, 12, -3, 3, 0, Block.STONE);
         NavigationProfile profile =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         BoundingBox centered = new BoundingBox(0.6, 1.8, 0.6);
         BoundingBox anchored =
                 new BoundingBox(0.6, 1.8, 0.6, new Vec(0, 0, 0));
@@ -708,9 +702,7 @@ class AdaptiveMeshDifferentialTest {
             }
             case 2 -> {
                 boolean forbidden = random.nextBoolean();
-                yield () -> List.of(new NavigationZoneInfluence(
-                        new Vec(6, world.minY, 6), new Vec(11, world.maxY, 11),
-                        forbidden, 6, "zone"));
+                yield () -> List.of(new NavigationZoneInfluence(new NavigationArea(new Vec(6, world.minY, 6), new Vec(11, world.maxY, 11)), forbidden, 6));
             }
             case 3 -> {
                 double radius = 8 + random.nextInt(16);
@@ -719,10 +711,8 @@ class AdaptiveMeshDifferentialTest {
                         new Vec(SPAN / 2.0, world.minY + 1, SPAN / 2.0),
                         radius));
             }
-            case 4 -> () -> List.of(AllowedNavigationAreas.of(
-                    new NavigationArea(new Vec(-1, world.minY - 2, -1),
-                            new Vec(SPAN + 1, world.maxY + 2, SPAN + 1),
-                            "field")));
+            case 4 -> () -> List.of(new AllowedNavigationAreas(List.of(
+                    new NavigationArea(new Vec(-1, world.minY - 2, -1), new Vec(SPAN + 1, world.maxY + 2, SPAN + 1)))));
             case 5 -> {
                 UUID threat = new UUID(random.nextLong(), random.nextLong());
                 double radius = 3 + random.nextInt(4);
@@ -901,26 +891,19 @@ class AdaptiveMeshDifferentialTest {
             Capability capability) {
         NavigationProfile profile() {
             NavigationProfile base =
-                    BuiltinNavigationProfiles.forEntityType(type);
+                    NavigationProfile.of(type);
             return switch (capability) {
                 case NONE -> base;
-                case CLIMB -> withGround(base,
-                        base.groundCapabilities().withClimbables(
-                                ClimbableCapabilities.STANDARD));
-                case JUMP -> withGround(base,
-                        base.groundCapabilities().withPlatformJump(
+                case CLIMB -> base.toBuilder().climbables(
+                        ClimbableCapabilities.STANDARD).build();
+                case JUMP -> base.toBuilder().platformJump(
                                 PlatformJumpCapabilities.builder()
                                         .maxHorizontalDistance(3)
                                         .maxRise(1)
                                         .maxDrop(1)
                                         .apexClearance(1)
-                                        .build()));
+                                        .build()).build();
             };
-        }
-
-        private static NavigationProfile withGround(
-                NavigationProfile base, GroundCapabilities capabilities) {
-            return base.withGroundCapabilities(capabilities);
         }
     }
 

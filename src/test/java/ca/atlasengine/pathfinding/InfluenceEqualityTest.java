@@ -1,27 +1,24 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
-import ca.atlasengine.pathfinding.influence.EntityFearInfluence;
-import ca.atlasengine.pathfinding.influence.EntitySnapshot;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshCoordinator;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.influence.EntityFearInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntitySnapshot;
+import ca.atlasengine.pathfinding.internal.influence.Influences;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
@@ -47,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class InfluenceEqualityTest {
     private static final BoundingBox SMALL = new BoundingBox(0.6, 1.8, 0.6);
     private static final NavigationProfile GROUND =
-            BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile.of(EntityType.ZOMBIE);
     private static final UUID FIRST = new UUID(1, 2);
     private static final UUID SECOND = new UUID(3, 4);
 
@@ -76,10 +73,10 @@ class InfluenceEqualityTest {
     void equalKeysDeclaredByDifferentImplementationsStayApart() {
         Object shared = new FearKey(6);
         NavigationInfluence penalising = NavigationInfluence.keyed(
-                (blocks, point, box) -> InfluenceResult.penalty(2, "near"),
+                (blocks, point, box) -> InfluenceResult.penalty(2),
                 shared);
         NavigationInfluence forbidding = NavigationInfluence.keyed(
-                (blocks, point, box) -> InfluenceResult.forbidden("near"),
+                (blocks, point, box) -> InfluenceResult.forbidden(),
                 shared);
 
         assertNotEquals(penalising, forbidding);
@@ -95,14 +92,14 @@ class InfluenceEqualityTest {
         List<NavigationInfluence> influences = List.of(lambda, fearOf(6));
 
         assertSame(List.of(),
-                NavigationInfluence.byDeclaredEquality(List.of()));
+                Influences.byDeclaredEquality(List.of()));
         assertSame(influences,
-                NavigationInfluence.byDeclaredEquality(influences));
+                Influences.byDeclaredEquality(influences));
         assertNotEquals(
-                NavigationInfluence.byDeclaredEquality(List.of(
+                Influences.byDeclaredEquality(List.of(
                         (NavigationInfluence)
                                 (blocks, point, box) -> InfluenceResult.NONE)),
-                NavigationInfluence.byDeclaredEquality(List.of(
+                Influences.byDeclaredEquality(List.of(
                         (NavigationInfluence)
                                 (blocks, point, box) -> InfluenceResult.NONE)));
     }
@@ -112,25 +109,25 @@ class InfluenceEqualityTest {
         assertNotEquals(new Leash(32), new Leash(32));
 
         assertEquals(
-                NavigationInfluence.byDeclaredEquality(List.of(new Leash(32))),
-                NavigationInfluence.byDeclaredEquality(List.of(new Leash(32))));
+                Influences.byDeclaredEquality(List.of(new Leash(32))),
+                Influences.byDeclaredEquality(List.of(new Leash(32))));
         assertEquals(
-                NavigationInfluence.byDeclaredEquality(
+                Influences.byDeclaredEquality(
                         List.of(new Leash(32))).hashCode(),
-                NavigationInfluence.byDeclaredEquality(
+                Influences.byDeclaredEquality(
                         List.of(new Leash(32))).hashCode());
         assertNotEquals(
-                NavigationInfluence.byDeclaredEquality(List.of(new Leash(32))),
-                NavigationInfluence.byDeclaredEquality(List.of(new Leash(16))));
+                Influences.byDeclaredEquality(List.of(new Leash(32))),
+                Influences.byDeclaredEquality(List.of(new Leash(16))));
     }
 
     @Test
     void keyedInfluencesStillEvaluateAsTheirDelegate() {
         NavigationInfluence keyed = fearOf(6);
 
-        assertEquals(InfluenceResult.penalty(6, "fear"),
+        assertEquals(InfluenceResult.penalty(6),
                 keyed.evaluate(null, new Vec(0, 0, 0), SMALL));
-        assertEquals(InfluenceResult.penalty(6, "fear"),
+        assertEquals(InfluenceResult.penalty(6),
                 keyed.evaluate(null, new Vec(0, 0, 0), SMALL,
                         SearchControl.NONE));
     }
@@ -182,13 +179,12 @@ class InfluenceEqualityTest {
                 new BoundingBox(0.6, 1.8, 0.6));
         assertEquals(profile(), profile());
         assertEquals(profile().hashCode(), profile().hashCode());
-        assertEquals(profile().mobProfile(), profile().mobProfile());
-        assertEquals(profile().groundCapabilities().platformJump(),
-                profile().groundCapabilities().platformJump());
-        assertEquals(profile().groundCapabilities().climbables(),
-                profile().groundCapabilities().climbables());
-        assertEquals(profile().mobProfile().blockManipulation(),
-                profile().mobProfile().blockManipulation());
+        assertEquals(profile().platformJump(),
+                profile().platformJump());
+        assertEquals(profile().climbables(),
+                profile().climbables());
+        assertEquals(profile().blockManipulation(),
+                profile().blockManipulation());
 
         EntityTraversalState positions = new EntityTraversalState(
                 true, false, Set.of(Block.WATER, Block.LAVA), -64, 319,
@@ -201,22 +197,20 @@ class InfluenceEqualityTest {
     }
 
     private static NavigationProfile profile() {
-        MobTraversalProfile mob = MobTraversalProfile.builder("audited")
-                .from(MobTraversalProfile.ANIMAL)
-                .malus(TerrainType.WATER, 4)
+        return BuiltinMobProfiles.ANIMAL.toBuilder()
+                .terrainCost(TerrainType.WATER, 4)
                 .blockManipulation(BlockManipulationCapabilities
                         .of(OpenableBlockFamily.DOOR).closingBehind())
+                .platformJump(PlatformJumpCapabilities.acrossGaps(2))
+                .climbables(ClimbableCapabilities.STANDARD)
                 .build();
-        return NavigationProfile.builder(NavigationMode.GROUND, mob, GroundCapabilities.STANDARD
-                        .withPlatformJump(PlatformJumpCapabilities.acrossGaps(2))
-                        .withClimbables(ClimbableCapabilities.STANDARD)).build();
     }
 
     private record FearKey(double radius) {}
 
     private static NavigationInfluence fearOf(double radius) {
         return NavigationInfluence.keyed(
-                (blocks, point, box) -> InfluenceResult.penalty(radius, "fear"),
+                (blocks, point, box) -> InfluenceResult.penalty(radius),
                 new FearKey(radius));
     }
 
@@ -232,7 +226,7 @@ class InfluenceEqualityTest {
         public InfluenceResult evaluate(
                 Block.Getter blocks, Point point, BoundingBox box) {
             return point.distance(Vec.ZERO) > radius
-                    ? InfluenceResult.forbidden("leash") : InfluenceResult.NONE;
+                    ? InfluenceResult.forbidden() : InfluenceResult.NONE;
         }
 
         @Override
@@ -280,15 +274,12 @@ class InfluenceEqualityTest {
             NavigationRequest request) {
         Pos start = request.start().asPos();
         Pos target = request.target().asPos();
-        return CompletableFuture.completedFuture(new NavigationPlan(
-                start, target, request.boundingBox(), request.profile(),
-                PathStatus.FOUND,
-                List.of(new PathNode(start.x(), start.y(), start.z(),
+        return CompletableFuture.completedFuture(new NavigationPlan(start, target, request.boundingBox(), request.profile(),
+                new PathResult(PathStatus.FOUND, List.of(new PathNode(start.x(), start.y(), start.z(),
                                 PathNode.Movement.WALK, start.blockX(),
                                 start.blockY(), start.blockZ()),
                         new PathNode(target.x(), target.y(), target.z(),
                                 PathNode.Movement.WALK, target.blockX(),
-                                target.blockY(), target.blockZ())),
-                2, 8, List.of()));
+                                target.blockY(), target.blockZ())), 2, 8, List.of(), PathStop.REACHED)));
     }
 }

@@ -1,6 +1,8 @@
 package ca.atlasengine.pathfinding.examples;
 
+import ca.atlasengine.pathfinding.ControllerConfig;
 import ca.atlasengine.pathfinding.NavigationSystem;
+import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.Entity;
@@ -16,8 +18,6 @@ import java.util.List;
  * controller and despawn every mob without hunting for them.
  */
 public final class DemoSession {
-    static final double SPEED = 0.18;
-
     private final NavigationSystem navigation;
     private final Instance instance;
     private final Player player;
@@ -38,31 +38,34 @@ public final class DemoSession {
         return navigation;
     }
 
-    /** Spawns a mob navigating with the baseline profile for its type. */
+    /** Spawns a mob that navigates as its type does. */
     public DemoMob spawn(EntityType type, String label, Pos at) {
-        DemoMob mob = new DemoMob(type, label);
-        mob.setInstance(instance, at).join();
-        return track(mob.navigateWith(navigation.controllerBuilder(mob)
-                .movementPerTick(SPEED).build()));
+        return spawn(type, label, at, navigation.config().controllerDefaults());
     }
 
-    /** Spawns a mob navigating with an explicitly composed profile. */
-    public DemoMob spawn(EntityType type, String label, Pos at,
-                         NavigationProfile profile) {
-        DemoMob mob = new DemoMob(type, label);
-        mob.setInstance(instance, at).join();
-        return track(mob.navigateWith(
-                navigation.controllerBuilder(mob).profile(profile)
-                        .movementPerTick(SPEED).build()));
+    /** Spawns a mob with extra abilities. */
+    public DemoMob spawn(EntityType type, String label, Pos at, NavigationModifiers modifiers) {
+        return spawn(type, label, at, navigation.config().controllerDefaults().toBuilder()
+                .modifiers(modifiers).build());
     }
 
-    /** Spawns a mob that pursues {@code quarry} through the shared mesh. */
-    public PursuitMob spawnPursuer(EntityType type, Pos at, Entity quarry,
-                                   long currentTick) {
+    /** Spawns a mob with a profile of its own. */
+    public DemoMob spawn(EntityType type, String label, Pos at, NavigationProfile profile) {
+        return spawn(type, label, at, navigation.config().controllerDefaults().toBuilder()
+                .profile(profile).build());
+    }
+
+    private DemoMob spawn(EntityType type, String label, Pos at, ControllerConfig config) {
+        DemoMob mob = new DemoMob(type, label);
+        mob.setInstance(instance, at).join();
+        return track(mob.navigateWith(navigation.controller(mob, config)));
+    }
+
+    /** Spawns a mob that chases {@code quarry} through the shared mesh. */
+    public PursuitMob spawnPursuer(EntityType type, Pos at, Entity quarry) {
         PursuitMob mob = new PursuitMob(type);
         mob.setInstance(instance, at).join();
-        return track(mob.pursue(navigation.sharedMesh().pursue(
-                mob, quarry, 1, currentTick)));
+        return track(mob.pursue(navigation.sharedMesh().pursue(mob, quarry)));
     }
 
     /** Closes every controller this session created, then despawns its mobs. */
@@ -76,9 +79,6 @@ public final class DemoSession {
             }
         }
         spawned.clear();
-        // The mesh keeps a target field per pursued entity; release it with
-        // the pursuers rather than waiting for idle expiry.
-        navigation.sharedMesh().forgetTarget(player.getUuid());
         return closed;
     }
 

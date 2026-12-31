@@ -1,11 +1,10 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNodeCost;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -49,10 +48,10 @@ class RefusedFallTest {
         for (int x = 1; x >= -2; x--) world.column(x, 0, 0, 2 - x, Block.STONE);
 
         // The walkway is four above the corridor: one more than this mob may drop.
-        GroundCapabilities capabilities = GroundCapabilities.builder().maxFallDistance(3).build();
+        NavigationProfile capabilities = NavigationProfile.builder().maxFallDistance(3).build();
 
         PathResult result = GroundSearches.find(world, new Pos(10.5, 1, 0.5), new Pos(-1.5, 5, 0.5), BOX,
-                MobTraversalProfile.DEFAULT, 64, 8, capabilities, SearchControl.NONE);
+                NavigationProfile.DEFAULT, 64, 8, capabilities, SearchControl.NONE);
 
         assertEquals(PathStatus.PARTIAL, result.status(), result::toString);
         assertTrue(result.nodeCosts().stream().map(PathNodeCost::terrain)

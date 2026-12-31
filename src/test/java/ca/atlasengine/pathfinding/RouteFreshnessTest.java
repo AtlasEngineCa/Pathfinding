@@ -1,8 +1,7 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPursuit;
+import ca.atlasengine.pathfinding.internal.metrics.SpliceCounts;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
-import ca.atlasengine.pathfinding.metrics.SpliceCounts;
 import ca.atlasengine.pathfinding.result.PathNode;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.collision.CollisionUtils;
@@ -133,25 +132,25 @@ class RouteFreshnessTest {
         actor.setBoundingBox(width, actor.getBoundingBox().height(), width);
         for (int settle = 0; settle < 3; settle++) env.tick();
 
-        NavigationSystem system = NavigationSystem.builder()
+        NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(4).queueCapacity(64)
-                .movementPerTick(MOB_PER_TICK).build();
-        EntityNavigationController controller = system.controller(actor);
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(MOB_PER_TICK).build()).build());
+        EntityNavigationController controller = system.controller(actor, TestWorlds.MANUAL);
         BoundingBox box = actor.getBoundingBox();
         List<List<PathNode>> adopted = new ArrayList<>();
         try {
             controller.moveTo(orbit(0));
-            long submitted = system.metricsSnapshot().searches().submitted();
+            long submitted = system.metrics().searches().submitted();
             long lastSubmitTick = 0;
             List<PathNode> route = controller.nodes();
             for (int tick = 1; tick <= TICKS; tick++) {
                 if (tick - lastSubmitTick >= SPLICING_LATENCY_TICKS
-                        && system.metricsSnapshot().searches().inFlight() > 0) {
+                        && system.metrics().searches().inFlight() > 0) {
                     gate.land(system);
                 }
                 controller.moveTo(orbit(tick));
                 controller.tick();
-                long now = system.metricsSnapshot().searches().submitted();
+                long now = system.metrics().searches().submitted();
                 if (now != submitted) {
                     submitted = now;
                     lastSubmitTick = tick;
@@ -197,25 +196,25 @@ class RouteFreshnessTest {
                 new Pos(0.5, SURFACE_Y, 0.5));
         for (int settle = 0; settle < 3; settle++) env.tick();
 
-        NavigationSystem system = NavigationSystem.builder()
+        NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(4).queueCapacity(64)
-                .movementPerTick(MOB_PER_TICK).build();
-        EntityNavigationController controller = system.controller(actor);
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(MOB_PER_TICK).build()).build());
+        EntityNavigationController controller = system.controller(actor, TestWorlds.MANUAL);
         try {
             controller.moveTo(reversing(0));
-            long submitted = system.metricsSnapshot().searches().submitted();
+            long submitted = system.metrics().searches().submitted();
             long lastSubmitTick = 0;
             int ticksWithRoute = 0;
             for (int tick = 1; tick <= TICKS; tick++) {
                 if (tick - lastSubmitTick >= SPLICING_LATENCY_TICKS
-                        && system.metricsSnapshot().searches().inFlight() > 0) {
+                        && system.metrics().searches().inFlight() > 0) {
                     gate.land(system);
                 }
                 // The target crosses to the far side of the mob, so the route
                 // the mob is on never points at it for long.
                 controller.moveTo(reversing(tick));
                 controller.tick();
-                long now = system.metricsSnapshot().searches().submitted();
+                long now = system.metrics().searches().submitted();
                 if (now != submitted) {
                     submitted = now;
                     lastSubmitTick = tick;
@@ -334,25 +333,25 @@ class RouteFreshnessTest {
                 new Pos(0.5, SURFACE_Y, 0.5));
         for (int settle = 0; settle < 3; settle++) env.tick();
 
-        NavigationSystem system = NavigationSystem.builder()
+        NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(4).queueCapacity(64)
-                .movementPerTick(MOB_PER_TICK).build();
-        EntityNavigationController controller = system.controller(actor);
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(MOB_PER_TICK).build()).build());
+        EntityNavigationController controller = system.controller(actor, TestWorlds.MANUAL);
         try {
             controller.moveTo(orbit(0));
             Sampler sampler = new Sampler(actor.getPosition());
-            long submitted = system.metricsSnapshot().searches().submitted();
+            long submitted = system.metrics().searches().submitted();
             long lastSubmitTick = 0;
             List<PathNode> route = controller.nodes();
             for (int tick = 1; tick <= TICKS; tick++) {
                 if (tick - lastSubmitTick >= latencyTicks
-                        && system.metricsSnapshot().searches().inFlight() > 0) {
+                        && system.metrics().searches().inFlight() > 0) {
                     gate.land(system);
                 }
                 Pos target = orbit(tick);
                 controller.moveTo(target);
                 controller.tick();
-                long now = system.metricsSnapshot().searches().submitted();
+                long now = system.metrics().searches().submitted();
                 if (now != submitted) {
                     submitted = now;
                     lastSubmitTick = tick;
@@ -361,7 +360,7 @@ class RouteFreshnessTest {
                         actor.getPosition(), target, route, controller.nodes());
                 env.tick();
             }
-            return sampler.freshness(latencyTicks, system.metricsSnapshot(),
+            return sampler.freshness(latencyTicks, system.metrics(),
                     controller.spliceCounts(), TICKS);
         } finally {
             gate.openPermanently();
@@ -382,24 +381,24 @@ class RouteFreshnessTest {
         target.setInstance(instance, orbit(0)).join();
         for (int settle = 0; settle < 3; settle++) env.tick();
 
-        NavigationSystem system = NavigationSystem.builder()
+        NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(4).queueCapacity(64)
-                .movementPerTick(MOB_PER_TICK).build();
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(MOB_PER_TICK).build()).build());
         try {
             SharedMeshPursuit navigation =
-                    system.sharedMesh().pursue(actor, target, 1, 0);
+                    new SharedMeshPursuit(system, actor, target, 1, 0, MoveOptions.DEFAULT);
             Sampler sampler = new Sampler(actor.getPosition());
-            long submitted = system.metricsSnapshot().searches().submitted();
+            long submitted = system.metrics().searches().submitted();
             long lastSubmitTick = 0;
             List<PathNode> route = navigation.nodes();
             for (int tick = 1; tick <= TICKS; tick++) {
                 target.teleport(orbit(tick));
                 if (tick - lastSubmitTick >= latencyTicks
-                        && system.metricsSnapshot().searches().inFlight() > 0) {
+                        && system.metrics().searches().inFlight() > 0) {
                     gate.land(system);
                 }
                 navigation.tick(1, tick);
-                long now = system.metricsSnapshot().searches().submitted();
+                long now = system.metrics().searches().submitted();
                 if (now != submitted) {
                     submitted = now;
                     lastSubmitTick = tick;
@@ -410,7 +409,7 @@ class RouteFreshnessTest {
             }
             SpliceCounts splices = navigation.spliceCounts();
             navigation.close();
-            return sampler.freshness(latencyTicks, system.metricsSnapshot(),
+            return sampler.freshness(latencyTicks, system.metrics(),
                     splices, TICKS);
         } finally {
             gate.openPermanently();

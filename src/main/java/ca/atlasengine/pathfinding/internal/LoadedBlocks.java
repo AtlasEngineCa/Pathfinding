@@ -97,7 +97,9 @@ public final class LoadedBlocks implements Block.Getter {
     public static PathResult qualify(Block.Getter view, PathResult result) {
         return view instanceof LoadedBlocks loaded && loaded.readUnloaded
                 && result.stop() == PathStop.FRONTIER_EXHAUSTED
-                ? result.withStop(PathStop.TERRAIN_UNLOADED) : result;
+                ? new PathResult(result.status(), result.nodes(), result.visitedNodes(),
+                        result.examinedNeighbors(), result.nodeCosts(), PathStop.TERRAIN_UNLOADED)
+                : result;
     }
 
     @Override

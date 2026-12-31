@@ -71,10 +71,10 @@ class ControllerPursuitLivenessTest {
                 new Pos(0.5, SURFACE_Y, 0.5));
         for (int settle = 0; settle < 3; settle++) env.tick();
 
-        NavigationSystem system = NavigationSystem.builder()
+        NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(2).queueCapacity(16)
-                .movementPerTick(MOB_PER_TICK).build();
-        EntityNavigationController controller = system.controller(actor);
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(MOB_PER_TICK).build()).build());
+        EntityNavigationController controller = system.controller(actor, TestWorlds.MANUAL);
         try {
             controller.moveTo(new Pos(10.5, SURFACE_Y, 0.5));
             controller.tick();
@@ -117,10 +117,10 @@ class ControllerPursuitLivenessTest {
                 new Pos(0.5, SURFACE_Y, 0.5));
         for (int settle = 0; settle < 3; settle++) env.tick();
 
-        NavigationSystem system = NavigationSystem.builder()
+        NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(2).queueCapacity(16)
-                .movementPerTick(MOB_PER_TICK).build();
-        EntityNavigationController controller = system.controller(actor);
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(MOB_PER_TICK).build()).build());
+        EntityNavigationController controller = system.controller(actor, TestWorlds.MANUAL);
         try {
             Pos destination = new Pos(10.5, SURFACE_Y, 0.5);
             controller.moveTo(destination);
@@ -129,14 +129,14 @@ class ControllerPursuitLivenessTest {
                 controller.tick();
                 env.tick();
             }
-            assertEquals(1, system.metricsSnapshot().searches().submitted(),
+            assertEquals(1, system.metrics().searches().submitted(),
                     "a retarget resubmitted a search that was still running");
             for (int tick = PACED_TICKS + 1; tick <= ABANDON_TICKS; tick++) {
                 controller.moveTo(destination);
                 controller.tick();
                 env.tick();
             }
-            assertTrue(system.metricsSnapshot().searches().submitted() >= 2,
+            assertTrue(system.metrics().searches().submitted() >= 2,
                     "a search that never lands was never abandoned");
         } finally {
             gate.openPermanently();
@@ -205,13 +205,13 @@ class ControllerPursuitLivenessTest {
                 new Pos(0.5, SURFACE_Y, 0.5));
         for (int settle = 0; settle < 3; settle++) env.tick();
 
-        NavigationSystem system = NavigationSystem.builder()
+        NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(4).queueCapacity(64)
-                .movementPerTick(MOB_PER_TICK).build();
-        EntityNavigationController controller = system.controller(actor);
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(MOB_PER_TICK).build()).build());
+        EntityNavigationController controller = system.controller(actor, TestWorlds.MANUAL);
         try {
             controller.moveTo(orbit(0));
-            long submitted = system.metricsSnapshot().searches().submitted();
+            long submitted = system.metrics().searches().submitted();
             long lastSubmitTick = 0;
             int ticksWithRoute = 0;
             int routesApplied = 0;
@@ -220,12 +220,12 @@ class ControllerPursuitLivenessTest {
             Point previous = actor.getPosition();
             for (int tick = 1; tick <= TICKS; tick++) {
                 if (tick - lastSubmitTick >= latencyTicks
-                        && system.metricsSnapshot().searches().inFlight() > 0) {
+                        && system.metrics().searches().inFlight() > 0) {
                     gate.land(system);
                 }
                 if (tick % retargetTicks == 0) controller.moveTo(orbit(tick));
                 controller.tick();
-                long now = system.metricsSnapshot().searches().submitted();
+                long now = system.metrics().searches().submitted();
                 if (now != submitted) {
                     submitted = now;
                     lastSubmitTick = tick;
@@ -243,7 +243,7 @@ class ControllerPursuitLivenessTest {
                 travelled += position.distance(previous);
                 previous = position;
             }
-            NavigationMetricsSnapshot end = system.metricsSnapshot();
+            NavigationMetricsSnapshot end = system.metrics();
             return new Pursuit(latencyTicks, ticksWithRoute, routesApplied,
                     travelled, end.searches().submitted(),
                     end.searches().completed(), end.searches().superseded(),

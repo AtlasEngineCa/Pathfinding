@@ -1,7 +1,7 @@
 package ca.atlasengine.pathfinding.internal.search;
 
 import ca.atlasengine.pathfinding.internal.Footprint;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;

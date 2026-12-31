@@ -1,6 +1,6 @@
 package ca.atlasengine.pathfinding.internal.movement;
 
-import ca.atlasengine.pathfinding.metrics.SpliceCounts;
+import ca.atlasengine.pathfinding.internal.metrics.SpliceCounts;
 import ca.atlasengine.pathfinding.result.PathNode;
 import net.minestom.server.coordinate.Point;
 

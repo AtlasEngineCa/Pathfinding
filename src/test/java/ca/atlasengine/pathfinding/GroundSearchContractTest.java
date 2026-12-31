@@ -1,16 +1,12 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
-import ca.atlasengine.pathfinding.search.CancellationToken;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityType;
@@ -87,11 +83,11 @@ class GroundSearchContractTest {
     void expiredDeadlineStopsBeforeAnySearchWork() {
         TestWorld expiredWorld = flat();
         SearchControl expired = new SearchControl(
-                CancellationToken.NONE, System.nanoTime() - 1);
+                () -> false, System.nanoTime() - 1);
 
         PathResult result = GroundSearches.find(expiredWorld, new Pos(0.5, 1, 0.5),
-                new Pos(5.5, 1, 0.5), STANDARD, MobTraversalProfile.DEFAULT, MAX_LENGTH,
-                VISITED_MULTIPLIER, GroundCapabilities.STANDARD, expired);
+                new Pos(5.5, 1, 0.5), STANDARD, NavigationProfile.DEFAULT, MAX_LENGTH,
+                VISITED_MULTIPLIER, NavigationProfile.DEFAULT, expired);
 
         assertEquals(PathStatus.TIMED_OUT, result.status());
         assertEquals(0, result.visitedNodes());
@@ -143,7 +139,7 @@ class GroundSearchContractTest {
         TestWorld world = flat();
         EntityPathfinder entityPathfinder = new EntityPathfinder();
         NavigationProfile zombie =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         List<PathResult> sequential = new ArrayList<>();
         for (int lane = -8; lane < 8; lane++) {
             sequential.add(entityRun(entityPathfinder, zombie, world, lane));
@@ -229,14 +225,14 @@ class GroundSearchContractTest {
         assertThrows(IllegalArgumentException.class,
                 () -> GroundSearches.find(world, new Pos(0.5, 1, 0.5),
                         new Pos(2.5, 1, 0.5), STANDARD,
-                        MobTraversalProfile.DEFAULT, MAX_LENGTH, 0,
-                        GroundCapabilities.STANDARD, SearchControl.NONE));
+                        NavigationProfile.DEFAULT, MAX_LENGTH, 0,
+                        NavigationProfile.DEFAULT, SearchControl.NONE));
     }
 
     private PathResult find(TestWorld world, Pos start, Pos goal,
                             BoundingBox box) {
-        return GroundSearches.find(world, start, goal, box, MobTraversalProfile.DEFAULT, MAX_LENGTH,
-                VISITED_MULTIPLIER, GroundCapabilities.STANDARD, SearchControl.NONE);
+        return GroundSearches.find(world, start, goal, box, NavigationProfile.DEFAULT, MAX_LENGTH,
+                VISITED_MULTIPLIER, NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     private static PathResult entityRun(

@@ -1,9 +1,11 @@
 package ca.atlasengine.pathfinding;
 
+import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathNodeCost;
 import ca.atlasengine.pathfinding.result.PathResult;
@@ -11,7 +13,6 @@ import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Vec;
@@ -31,14 +32,14 @@ class AmphibiousPathfinderTest {
     @Test
     void registryMatchesDirectAmphibiousUsers() {
         assertEquals(NavigationMode.AMPHIBIOUS,
-                BuiltinNavigationProfiles.forEntityType(EntityType.AXOLOTL).mode());
+                NavigationProfile.of(EntityType.AXOLOTL).mode());
         assertEquals(NavigationMode.AMPHIBIOUS,
-                BuiltinNavigationProfiles.forEntityType(EntityType.DROWNED).mode());
+                NavigationProfile.of(EntityType.DROWNED).mode());
         assertEquals(NavigationMode.AMPHIBIOUS,
-                BuiltinNavigationProfiles.forEntityType(EntityType.TURTLE).mode());
-        assertTrue(BuiltinNavigationProfiles.forEntityType(EntityType.FROG)
+                NavigationProfile.of(EntityType.TURTLE).mode());
+        assertTrue(NavigationProfile.of(EntityType.FROG)
                 .prefersShallowWater());
-        assertFalse(BuiltinNavigationProfiles.forEntityType(EntityType.AXOLOTL)
+        assertFalse(NavigationProfile.of(EntityType.AXOLOTL)
                 .prefersShallowWater());
     }
 
@@ -71,11 +72,11 @@ class AmphibiousPathfinderTest {
                 new Vec(6.5, 0, 0.5), EntityType.AXOLOTL, List.of());
 
         assertTrue(result.found(), result::toString);
-        PathNodeCost border = result.costAt(3, 0, 0);
+        PathNodeCost border = TestWorlds.costAt(result, 3, 0, 0);
         assertNotNull(border, result::toString);
         assertEquals(TerrainType.WATER_BORDER, border.terrain());
-        assertEquals(4, border.malus());
-        assertEquals(0, result.costAt(2, 0, 0).malus());
+        assertEquals(4, border.extraCost());
+        assertEquals(0, TestWorlds.costAt(result, 2, 0, 0).extraCost());
     }
 
     @Test
@@ -87,9 +88,7 @@ class AmphibiousPathfinderTest {
                 world.set(x, 1, z, Block.WATER);
             }
         }
-        NavigationZoneInfluence danger = new NavigationZoneInfluence(
-                new Vec(3, 0, -1), new Vec(5, 3, 1),
-                true, 0, "predator");
+        NavigationZoneInfluence danger = new NavigationZoneInfluence(new NavigationArea(new Vec(3, 0, -1), new Vec(5, 3, 1)), true, 0);
 
         PathResult result = find(world, new Vec(0.5, 1, 0.5),
                 new Vec(8.5, 1, 0.5), EntityType.FROG, List.of(danger));
@@ -110,11 +109,11 @@ class AmphibiousPathfinderTest {
                 new Vec(0.5, 41.5, 0.5), EntityType.AXOLOTL, List.of());
 
         assertTrue(frog.found(), frog::toString);
-        assertEquals(4, MobTraversalProfile.FROG.malus(TerrainType.WATER));
-        assertEquals(1, frog.costAt(0, 52, 0).malus());
-        assertEquals(0, frog.costAt(0, 53, 0).malus());
+        assertEquals(4, BuiltinMobProfiles.FROG.terrainCost(TerrainType.WATER));
+        assertEquals(1, TestWorlds.costAt(frog, 0, 52, 0).extraCost());
+        assertEquals(0, TestWorlds.costAt(frog, 0, 53, 0).extraCost());
         assertTrue(axolotl.found(), axolotl::toString);
-        assertEquals(0, axolotl.costAt(0, 52, 0).malus());
+        assertEquals(0, TestWorlds.costAt(axolotl, 0, 52, 0).extraCost());
     }
 
     @Test
@@ -169,23 +168,22 @@ class AmphibiousPathfinderTest {
 
     @Test
     void liveAmphibiousSearchLeavesCallerProfileUnchanged() {
-        MobTraversalProfile frog = BuiltinNavigationProfiles
-                .forEntityType(EntityType.FROG).mobProfile();
-        assertSame(MobTraversalProfile.FROG, frog);
-        assertEquals(4, frog.malus(TerrainType.WATER));
-        assertEquals(0, frog.malus(TerrainType.WALKABLE));
-        assertEquals(0, frog.malus(TerrainType.WATER_BORDER));
+        NavigationProfile frog = NavigationProfile.of(EntityType.FROG);
+        assertEquals(BuiltinMobProfiles.FROG.terrainCosts(), frog.terrainCosts());
+        assertEquals(4, frog.terrainCost(TerrainType.WATER));
+        assertEquals(0, frog.terrainCost(TerrainType.WALKABLE));
+        assertEquals(0, frog.terrainCost(TerrainType.WATER_BORDER));
 
         PathResult result = find(waterChimney(), new Vec(0.5, 0.5, 0.5),
                 new Vec(0.5, 4.5, 0.5), EntityType.FROG, List.of());
 
         assertTrue(result.found(), result::toString);
-        assertEquals(4, frog.malus(TerrainType.WATER),
-                "search-local WATER malus must not leak into the mob profile");
-        assertEquals(0, frog.malus(TerrainType.WALKABLE),
-                "search-local WALKABLE malus must not leak into the mob profile");
-        assertEquals(0, frog.malus(TerrainType.WATER_BORDER),
-                "search-local WATER_BORDER malus must not leak into the mob profile");
+        assertEquals(4, frog.terrainCost(TerrainType.WATER),
+                "search-local WATER cost must not leak into the mob profile");
+        assertEquals(0, frog.terrainCost(TerrainType.WALKABLE),
+                "search-local WALKABLE cost must not leak into the mob profile");
+        assertEquals(0, frog.terrainCost(TerrainType.WATER_BORDER),
+                "search-local WATER_BORDER cost must not leak into the mob profile");
     }
 
     @Test
@@ -210,7 +208,7 @@ class AmphibiousPathfinderTest {
                             EntityType type, List<NavigationInfluence> influences) {
         return pathfinding.findPath(NavigationRequest.builder(
                         world, start, target, FROG_BOX,
-                        BuiltinNavigationProfiles.forEntityType(type))
+                        NavigationProfile.of(type))
                 .maxPathLength(40)
                 .maxVisitedMultiplier(8)
                 .influences(influences)

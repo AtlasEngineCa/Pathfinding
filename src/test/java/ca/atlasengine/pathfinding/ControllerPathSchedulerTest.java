@@ -1,6 +1,6 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import net.minestom.server.collision.BoundingBox;
@@ -190,7 +190,7 @@ class ControllerPathSchedulerTest {
         return NavigationRequest.builder(blocks,
                         new Pos(0.5, 1, 0.5), new Pos(8.5, 1, 0.5),
                         new BoundingBox(0.6, 1.8, 0.6),
-                        BuiltinNavigationProfiles.forEntityType(
+                        NavigationProfile.of(
                                 EntityType.ZOMBIE))
                 .maxPathLength(16).build();
     }

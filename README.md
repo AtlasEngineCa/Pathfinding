@@ -1,185 +1,101 @@
-<div id="top"></div>
+# Pathfinding
 
-<!-- PROJECT SHIELDS -->
-<!--
-*** I'm using markdown "reference style" links for readability.
-*** Reference links are enclosed in brackets [ ] instead of parentheses ( ).
-*** See the bottom of this document for the declaration of the reference variables
-*** for contributors-url, forks-url, etc. This is an optional, concise syntax you may use.
-*** https://www.markdownguide.org/basic-syntax/#reference-style-links
--->
-[![Contributors][contributors-shield]][contributors-url]
-[![Forks][forks-shield]][forks-url]
-[![Stargazers][stars-shield]][stars-url]
-[![Issues][issues-shield]][issues-url]
-[![MIT License][license-shield]][license-url]
+Entity navigation for [Minestom](https://github.com/Minestom/Minestom). Give a
+mob a destination, or something to chase, and it finds its way there.
 
-<!-- PROJECT LOGO -->
-<br />
-<div align="center">
-  <a href="https://github.com/AtlasEngineCa/Pathfinding">
-    <h3 align="center">Pathfinding</h3>
-  </a>
+- Mobs walk, swim, fly, climb walls or do both land and water, each as suits its entity type.
+- Paths follow the real shapes of blocks, and are planned again when the world changes.
+- Searches run on worker threads. The tick thread never waits for one.
+- Jumping gaps, climbing ladders, opening gates and avoiding places are there when you ask for them.
 
-  <p align="center">
-    Entity navigation for Minestom
-    <br />
-    <br />
-    <br />
-    <a href="https://github.com/AtlasEngineCa/Pathfinding/issues">Report Bug</a>
-    ·
-    <a href="https://github.com/AtlasEngineCa/Pathfinding/issues">Request Feature</a>
-  </p>
-</div>
+## Install
 
-<!-- ABOUT THE PROJECT -->
-## About The Project
-
-A standalone, deterministic entity-navigation library for
-[Minestom](https://github.com/Minestom/Minestom).
-
-Path computation is independent of entities, instances, schedulers, and ticks.
-It uses real block collision shapes, immutable results, and hard search limits,
-and is safe to call concurrently: a pathfinder holds no mutable search state.
-
-Supported navigation modes for Minecraft 26.4 gameplay:
-- Ground
-- Water
-- Flying
-- Amphibious
-- Wall-climbing
-
-Platform jumping, planned climbing, block manipulation, and shared-mesh planning
-are opt-in and never inferred from terrain.
-
-<!-- GETTING STARTED -->
-## Getting Started
-
-A full, runnable example server can be found [here](https://github.com/AtlasEngineCa/Pathfinding/tree/master/src/examples/java)
-
-One `NavigationSystem` per server, one controller per mob, and you call
-`tick()`:
-
-```java
-// Once per server.
-NavigationSystem navigation = NavigationSystem.create();
-
-// Once per mob.
-EntityNavigationController controller = navigation.controller(mob);
-controller.moveTo(destination);
-
-// Every tick, from the entity or instance tick thread.
-controller.tick();
-
-// When the mob despawns, and at shutdown.
-controller.close();
-navigation.close();
-```
-
-For editable worlds, call `navigation.watchBlockChanges(instance)` once per
-instance. The next controller tick coalesces relevant edits into one replan
-from the mob’s current position. This covers changes to the remaining route,
-including its footing and headroom. While a search is pending or has ended
-short, edits within its search range can also trigger a retry. Opening a
-blocked passage therefore needs no second `moveTo` call. To forward edits
-yourself, use `navigation.notifyBlockChanged(instance, position)` after writing
-the block. For shared-mesh pursuit, advance the world revision passed to
-`pursuit.tick(worldRevision, currentTick)` when collision geometry changes.
-
-Searching happens off the tick thread, following happens on it, and you never
-wait for a path. `moveTo` is cheap enough to call every tick: the mob keeps its
-current route until the replacement lands, and while the target stays in the
-same block no new search runs beyond a refresh about once a second (every two
-seconds for a target that turned out unreachable). Call
-`controller.recomputePath()` to replan at once. To end a movement command while keeping the controller, call
-`controller.stop()` on the tick thread. A later `moveTo` or `follow` starts a new route.
-
-To go after a moving entity, call `controller.chase(target)` once. Ticking the
-controller then keeps the route up to date, stops at the target, and sets off
-again when it moves away. If you pick the destination yourself, pass
-`EntityTargets.supportedPosition(target)` to `moveTo` rather than the raw position.
-
-`controller.state()` reports progress: `COMPLETED` arrived, `PARTIAL` ran out
-short of the goal, `STUCK` cannot walk the route it has. Chunks that are not
-loaded count as solid, so a mob heading into them stops at the edge with
-`controller.routeStop() == PathStop.TERRAIN_UNLOADED`; call `moveTo` again once
-they load.
-
-Need a fixed profile, another speed, a reach radius, or direct movement? Use
-`navigation.controllerBuilder(mob)`.
-
-The controller's `reachRange(n)` lets the search end within *n* blocks of the
-target cell, using Manhattan distance across all three axes. The default is
-zero. The follower still walks to the selected endpoint. Low-level requests use
-`NavigationRequest.Builder.reachRange(n)` for the same rule.
-
-Built-in ground profiles allow a three-block fall at rest. Controllers using a
-live built-in profile update this budget from the mob's combat target, health,
-and server difficulty. A fixed profile keeps its configured fall limit.
-
-For more controller settings see the [wiki](https://github.com/AtlasEngineCa/Pathfinding/wiki).
-
-For a mob that can use any of several destinations, such as several exits,
-`EntityPathfinder.findPathToAny(request, exits, control)` searches them with one
-shared visit budget. On a `NavigationSystem` or `AsyncEntityPathfindingService`, use
-`submitToAny(request, exits)` or `submitLatestToAny(mobId, request, exits)`.
-Both snapshot the destination list at submission. The keyed version cancels
-any unfinished replan for the same key.
-
-### Adding as a dependency
-
-Add the following to your `build.gradle.kts` file:
-
-```
+```kotlin
 repositories {
     maven("https://reposilite.atlasengine.ca/public")
 }
-```
 
-Add the library as a dependency
-```
 dependencies {
     implementation("ca.atlasengine:pathfinding:<version>")
 }
 ```
 
-The lastest version number can be found [here](https://reposilite.atlasengine.ca/#/public/ca/atlasengine/pathfinding)
+The latest version is listed
+[here](https://reposilite.atlasengine.ca/#/public/ca/atlasengine/pathfinding).
+You need Java 25.
 
-### Demo server
+## Use
+
+Create one `NavigationSystem` for the server and one controller for each mob:
+
+```java
+NavigationSystem navigation = NavigationSystem.create();   // once, for the server
+
+EntityNavigationController controller = navigation.controller(mob);
+controller.moveTo(destination);                            // the mob walks there
+```
+
+The controller runs with its mob's ticks and ends when the mob is removed, so
+there is nothing else to call. What it can do:
+
+```java
+controller.chase(player);     // call once; the mob keeps after the player
+controller.stop();            // stand still
+controller.state();           // COMPLETED, PARTIAL, STUCK, ...
+```
+
+Two calls for the server:
+
+```java
+navigation.watchBlockChanges(instance);   // plan again when blocks change
+navigation.close();                       // at shutdown
+```
+
+## Configure
+
+Everything has a default. Set only what you want to change.
+
+```java
+NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+        .parallelism(4)
+        .controllerDefaults(ControllerConfig.builder().movementPerTick(0.25).build())
+        .build());
+```
+
+| Object | For | Settings |
+| --- | --- | --- |
+| `NavigationConfig` | the whole system | worker threads, queue size, defaults for controllers, shared mesh |
+| `ControllerConfig` | one mob | speed, abilities, profile, how close is close enough |
+| `MoveOptions` | one `moveTo` or `chase` | places to avoid, temporary abilities |
+
+```java
+controller.moveTo(target, MoveOptions.of(
+        NavigationInfluence.forbid(NavigationArea.blocks(cornerA, cornerB)),
+        NavigationInfluence.avoidEntities(enemies, 8, 20)));
+```
+
+## Learn more
+
+The [wiki](https://github.com/AtlasEngineCa/Pathfinding/wiki) starts with
+[Getting Started](https://github.com/AtlasEngineCa/Pathfinding/wiki/Getting-Started)
+and has a page for each feature. Upgrading from version 13? See
+[Migrating to 14](https://github.com/AtlasEngineCa/Pathfinding/wiki/Migrating-to-14).
+
+To see it all in the game, start the
+[demo server](https://github.com/AtlasEngineCa/Pathfinding/tree/master/src/examples/java/ca/atlasengine/pathfinding/examples),
+join `localhost:25565` and type `/nav`:
 
 ```
-../Minestom/gradlew runExamples
+./gradlew runExamples
 ```
 
-Join `localhost:25565` in offline mode and type `/nav`: `walk`, `chase`, `jump`,
-`doors`, `climb`, `swim`, `fly`, `custom`, `crowd <n>`, `shed`, `metrics`,
-`stop`. Each teleports you to a course and spawns the mobs for that capability.
+## Contribute
 
-## [Documentation](https://github.com/AtlasEngineCa/Pathfinding/wiki)
+Report bugs and ask for features in the
+[issues](https://github.com/AtlasEngineCa/Pathfinding/issues). `./gradlew build`
+compiles everything and runs the tests. The code in this README and on the wiki
+is compiled too, from
+[`DocumentedExamples`](src/examples/java/ca/atlasengine/pathfinding/examples/DocumentedExamples.java),
+so change it there as well.
 
-The wiki starts with the simplest use and goes deeper:
-[Getting Started](https://github.com/AtlasEngineCa/Pathfinding/wiki/Getting-Started),
-[Reacting to Navigation](https://github.com/AtlasEngineCa/Pathfinding/wiki/Reacting-to-Navigation),
-[Seeing the Path](https://github.com/AtlasEngineCa/Pathfinding/wiki/Seeing-the-Path),
-[Zones and Influences](https://github.com/AtlasEngineCa/Pathfinding/wiki/Zones-and-Influences),
-[Jumping, Climbing and Doors](https://github.com/AtlasEngineCa/Pathfinding/wiki/Jumping,-Climbing-and-Doors),
-[Custom Mobs](https://github.com/AtlasEngineCa/Pathfinding/wiki/Custom-Mobs),
-[Terrain and World Changes](https://github.com/AtlasEngineCa/Pathfinding/wiki/Terrain-and-World-Changes),
-[Planning Without the Follower](https://github.com/AtlasEngineCa/Pathfinding/wiki/Planning-Without-the-Follower),
-[Running at Scale](https://github.com/AtlasEngineCa/Pathfinding/wiki/Running-at-Scale),
-[Shared Mesh](https://github.com/AtlasEngineCa/Pathfinding/wiki/Shared-Mesh).
-
-<p align="right">(<a href="#top">back to top</a>)</p>
-
-<!-- MARKDOWN LINKS & IMAGES -->
-<!-- https://www.markdownguide.org/basic-syntax/#reference-style-links -->
-[contributors-shield]: https://img.shields.io/github/contributors/AtlasEngineCa/Pathfinding.svg?style=for-the-badge
-[contributors-url]: https://github.com/AtlasEngineCa/Pathfinding/graphs/contributors
-[forks-shield]: https://img.shields.io/github/forks/AtlasEngineCa/Pathfinding.svg?style=for-the-badge
-[forks-url]: https://github.com/AtlasEngineCa/Pathfinding/network/members
-[stars-shield]: https://img.shields.io/github/stars/AtlasEngineCa/Pathfinding.svg?style=for-the-badge
-[stars-url]: https://github.com/AtlasEngineCa/Pathfinding/stargazers
-[issues-shield]: https://img.shields.io/github/issues/AtlasEngineCa/Pathfinding.svg?style=for-the-badge
-[issues-url]: https://github.com/AtlasEngineCa/Pathfinding/issues
-[license-shield]: https://img.shields.io/github/license/AtlasEngineCa/Pathfinding?style=for-the-badge
-[license-url]: https://github.com/AtlasEngineCa/Pathfinding/blob/master/LICENSE
+Released under the [MIT License](LICENSE).

@@ -1,16 +1,14 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.internal.Points;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
+import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.instance.block.Block;
@@ -37,12 +35,11 @@ public final class GroundSearches {
      *                             per block of {@code maxPathLength}
      */
     public static PathResult find(Block.Getter blocks, Point start, Point target,
-                                  BoundingBox box, MobTraversalProfile profile,
+                                  BoundingBox box, NavigationProfile profile,
                                   double maxPathLength, double maxVisitedMultiplier,
-                                  GroundCapabilities capabilities,
+                                  NavigationProfile capabilities,
                                   SearchControl control) {
-        NavigationProfile ground = NavigationProfile.builder(
-                        NavigationMode.GROUND, profile, capabilities)
+        NavigationProfile ground = combine(profile, capabilities).toBuilder()
                 .pathToTargetsBelowSurface(true)
                 .build();
         // A request refuses non-finite endpoints itself; reading the world
@@ -55,11 +52,23 @@ public final class GroundSearches {
                 .maxPathLength(maxPathLength)
                 .maxVisitedMultiplier(maxVisitedMultiplier)
                 .entityState(new EntityTraversalState(true, inWater,
-                        profile.standableFluids(),
+                        NavigationRequestFactory.standableFluids(ground),
                         EntityTraversalState.OVERWORLD_MIN_BUILD_HEIGHT,
                         EntityTraversalState.OVERWORLD_MAX_BUILD_HEIGHT,
                         List.of()))
                 .build();
         return PATHFINDER.findPath(request, control);
+    }
+
+    /** The terrain and doors of one profile with the steps, falls, jumps and climbing of another. */
+    public static NavigationProfile combine(NavigationProfile terrain, NavigationProfile body) {
+        return terrain.toBuilder()
+                .maxStepHeight(body.maxStepHeight())
+                .maxFallDistance(body.maxFallDistance())
+                .allowDiagonal(body.allowDiagonal())
+                .horizontalEdgeCost(body.horizontalEdgeCost())
+                .platformJump(body.platformJump())
+                .climbables(body.climbables())
+                .build();
     }
 }

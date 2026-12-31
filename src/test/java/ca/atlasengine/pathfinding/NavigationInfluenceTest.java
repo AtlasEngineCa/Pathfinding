@@ -1,14 +1,13 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.influence.BlockAvoidanceInfluence;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
+import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.influence.ReturnRadiusInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.influence.BlockAvoidanceInfluence;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
+import ca.atlasengine.pathfinding.internal.influence.ReturnRadiusInfluence;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
-import ca.atlasengine.pathfinding.search.CancellationToken;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
@@ -60,7 +59,7 @@ class NavigationInfluenceTest {
         long before = world.reads();
         InfluenceResult interrupted = influence.evaluate(
                 world, new Vec(0.5, 1, 0.5), BOX,
-                new SearchControl(CancellationToken.NONE,
+                new SearchControl(() -> false,
                         System.nanoTime() - 1));
 
         assertTrue(interrupted.blocked());
@@ -73,10 +72,10 @@ class NavigationInfluenceTest {
         Set<Vec> seen = new HashSet<>();
         NavigationInfluence influence = (blocks, point, box) -> {
             assertTrue(seen.add(point.asVec()), () -> "repeated influence evaluation at " + point);
-            return InfluenceResult.penalty(1, "soft terrain");
+            return InfluenceResult.penalty(1);
         };
         var request = NavigationRequest.builder(flat(), new Vec(0.5, 1, 0.5),
-                        new Vec(5.5, 1, 0.5), BOX, BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE))
+                        new Vec(5.5, 1, 0.5), BOX, NavigationProfile.of(EntityType.ZOMBIE))
                 .influences(List.of(influence)).build();
         assertTrue(new EntityPathfinder().findPath(request, SearchControl.NONE).found());
         assertTrue(seen.size() > 5);
@@ -92,11 +91,10 @@ class NavigationInfluenceTest {
     @Test
     void entityDispatcherComposesDynamicInfluences() {
         TestWorld world = flat();
-        NavigationZoneInfluence zone = new NavigationZoneInfluence(
-                new Vec(3, 0, -1), new Vec(7, 4, 1), true, 0, "temporary-danger");
+        NavigationZoneInfluence zone = new NavigationZoneInfluence(new NavigationArea(new Vec(3, 0, -1), new Vec(7, 4, 1)), true, 0);
         NavigationRequest request = NavigationRequest.builder(
                         world, new Pos(0.5, 1, 0.5), new Pos(10.5, 1, 0.5), BOX,
-                        BuiltinNavigationProfiles.forEntityType(
+                        NavigationProfile.of(
                                 EntityType.ZOMBIE))
                 .maxPathLength(30)
                 .maxVisitedMultiplier(8)
@@ -119,7 +117,7 @@ class NavigationInfluenceTest {
         Vec outside = new Vec(40.5, 1, 0.5);
         NavigationInfluence boundary =
                 new ReturnRadiusInfluence(home, outside, 32);
-        NavigationProfile zombie = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile zombie = NavigationProfile.of(
                 EntityType.ZOMBIE);
 
         PathResult outward = new EntityPathfinder().findPath(
@@ -204,7 +202,7 @@ class NavigationInfluenceTest {
                 long cancelBefore = world.reads();
                 InfluenceResult cancelled = scoped.evaluate(
                         world, new Vec(0.5, 1, 0.5), BOX,
-                        new SearchControl(CancellationToken.NONE, System.nanoTime() - 1));
+                        new SearchControl(() -> false, System.nanoTime() - 1));
                 assertTrue(cancelled.blocked());
                 assertEquals(0, world.reads() - cancelBefore);
             }

@@ -114,9 +114,9 @@ final class PursuitHarness {
                 synchronized (lock) {
                     idle = waiting == 0;
                 }
-                if (idle && system.metricsSnapshot().searches().inFlight() == 0
-                        && system.activeSearches() == 0
-                        && system.queuedSearches() == 0) break;
+                if (idle && system.metrics().searches().inFlight() == 0
+                        && system.metrics().queue().activeSearches() == 0
+                        && system.metrics().queue().queuedSearches() == 0) break;
                 Thread.onSpinWait();
             }
             synchronized (lock) {

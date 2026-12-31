@@ -1,12 +1,9 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.influence.BlockAvoidanceInfluence;
-import ca.atlasengine.pathfinding.influence.EntityFearInfluence;
-import ca.atlasengine.pathfinding.influence.EntitySnapshot;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
+import ca.atlasengine.pathfinding.internal.influence.BlockAvoidanceInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntityFearInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntitySnapshot;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
@@ -16,7 +13,6 @@ import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
@@ -165,7 +161,7 @@ public class RealisticWorkloadBenchmark {
                     }
                 }
             }
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.COD);
+            NavigationProfile profile = NavigationProfile.of(EntityType.COD);
             request = NavigationRequest.builder(world,
                             new Vec(0.5, 0.5, 0.5), new Vec(128.5, 0.5, 0.5),
                             new BoundingBox(extent, extent, extent), profile)
@@ -202,7 +198,7 @@ public class RealisticWorkloadBenchmark {
                     for (int y = -5; y <= -1; y++) world.set(x, y, z, Block.STONE);
                 }
             }
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.DOLPHIN);
+            NavigationProfile profile = NavigationProfile.of(EntityType.DOLPHIN);
             request = NavigationRequest.builder(world,
                             new Vec(0.5, -2.5, 0.5), new Vec(128.5, -2.5, 0.5),
                             new BoundingBox(0.9, 1.1, 0.9), profile)
@@ -238,7 +234,7 @@ public class RealisticWorkloadBenchmark {
                 }
                 world.set(band + 4, 1, 0, Block.LILY_PAD);
             }
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.FROG);
+            NavigationProfile profile = NavigationProfile.of(EntityType.FROG);
             request = NavigationRequest.builder(world,
                             new Pos(0.5, 1, 0.5), new Pos(128.5, 1, 0.5),
                             new BoundingBox(0.5, 0.5, 0.5), profile)
@@ -270,7 +266,7 @@ public class RealisticWorkloadBenchmark {
                 world.set(x + 4, 1, center + 3, Block.FIRE);
                 world.set(x + 5, 1, -center, Block.WATER);
             }
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile profile = NavigationProfile.of(EntityType.ZOMBIE);
             request = NavigationRequest.builder(world,
                             new Pos(0.5, 1, 0.5), new Pos(128.5, 1, 0.5),
                             new BoundingBox(0.6, 1.95, 0.6), profile)
@@ -313,7 +309,7 @@ public class RealisticWorkloadBenchmark {
                     }
                 }
             }
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.VILLAGER);
+            NavigationProfile profile = NavigationProfile.of(EntityType.VILLAGER);
             request = NavigationRequest.builder(world,
                             new Pos(0.5, 1, 0.5), new Pos(128.5, 1, 0.5),
                             new BoundingBox(0.6, 1.95, 0.6), profile)
@@ -343,7 +339,7 @@ public class RealisticWorkloadBenchmark {
                 world.column(-12, i, 1, 3, Block.STONE);
                 world.column(12, i, 1, 3, Block.STONE);
             }
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile profile = NavigationProfile.of(EntityType.ZOMBIE);
             request = NavigationRequest.builder(world,
                             new Pos(0.5, 1, 0.5), new Pos(24.5, 1, 0.5),
                             new BoundingBox(0.6, 1.95, 0.6), profile)
@@ -381,7 +377,7 @@ public class RealisticWorkloadBenchmark {
             List<NavigationInfluence> influences = List.of(
                     new BlockAvoidanceInfluence(Set.of(Block.SOUL_CAMPFIRE), 2, false, 12.0),
                     new EntityFearInfluence(threats, 6.0, 1.5, 16.0));
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile profile = NavigationProfile.of(EntityType.ZOMBIE);
             request = NavigationRequest.builder(world,
                             new Pos(0.5, 1, 0.5), new Pos(64.5, 1, 0.5),
                             new BoundingBox(0.6, 1.95, 0.6), profile)
@@ -426,7 +422,7 @@ public class RealisticWorkloadBenchmark {
                 }
                 upper = !upper;
             }
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile profile = NavigationProfile.of(EntityType.ZOMBIE);
             request = NavigationRequest.builder(world,
                             new Pos(0.5, 1, 0.5), new Pos(128.5, 1, 0.5),
                             new BoundingBox(0.6, 1.95, 0.6), profile)
@@ -470,7 +466,7 @@ public class RealisticWorkloadBenchmark {
             world.column(15, 1, 1, 3, Block.STONE);
             world.column(27, -1, 1, 3, Block.STONE);
             world.column(27, 0, 1, 3, Block.STONE);
-            NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile profile = NavigationProfile.of(EntityType.ZOMBIE);
             request = NavigationRequest.builder(world,
                             new Pos(0.5, 1, 0.5), new Pos(32.5, 1, 0.5),
                             new BoundingBox(0.6, 1.95, 0.6), profile)
@@ -503,9 +499,7 @@ public class RealisticWorkloadBenchmark {
             for (int i = 0; i < 32; i++) {
                 exits.add(new Pos(64.5 + i * 2, 10, (i % 7 - 3) * 4 + 0.5));
             }
-            NavigationProfile profile = NavigationProfile.builder(
-                            NavigationMode.GROUND, MobTraversalProfile.DEFAULT,
-                            GroundCapabilities.STANDARD)
+            NavigationProfile profile = NavigationProfile.builder()
                     .pathToTargetsBelowSurface(false)
                     .build();
             request = NavigationRequest.builder(world,

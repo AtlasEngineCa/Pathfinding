@@ -10,17 +10,8 @@ import net.minestom.server.particle.Particle;
 import java.util.List;
 
 /**
- * Draws the route a controller is walking, so "why did it go there?" is a
- * question you can answer by looking.
- *
- * <p>Call {@link #render(EntityNavigationController)} from the same tick
- * thread that ticks the controller, as often as you want to see it. Nothing
- * here is required for navigation, and nothing here is on the search path:
- * this reads the controller's published route and sends particles.</p>
- *
- * <p>Particles are sent to everyone who can see the instance. Rendering every
- * mob on a busy server is a lot of packets, so render the one you are
- * debugging.</p>
+ * Draws a path with particles. Everyone in the instance is sent them, so draw
+ * the mob you are looking into rather than all of them.
  */
 public final class PathDebugRenderer {
     /** Nodes already walked. */
@@ -33,10 +24,18 @@ public final class PathDebugRenderer {
     private final Particle special;
     private final int perNode;
 
+    /** A renderer with easily told apart default particles. */
     public PathDebugRenderer() {
         this(Particle.WAX_ON, Particle.HAPPY_VILLAGER, Particle.FLAME, Particle.ELECTRIC_SPARK, 1);
     }
 
+    /**
+     * @param walked    waypoints behind the mob
+     * @param remaining waypoints ahead of it
+     * @param current   the waypoint it is heading for
+     * @param special   waypoints reached by a jump or a climb
+     * @param perNode   particles per waypoint
+     */
     public PathDebugRenderer(Particle walked, Particle remaining, Particle current, Particle special,
                              int perNode) {
         if (walked == null || remaining == null || current == null || special == null || perNode < 1) {
@@ -50,9 +49,10 @@ public final class PathDebugRenderer {
     }
 
     /**
-     * Draws the controller's current route, or nothing when it has none.
+     * Draws the path the mob is on. Call it on the mob's tick thread as often
+     * as you want to see it.
      *
-     * @return the number of nodes drawn
+     * @return the number of waypoints drawn
      */
     public int render(EntityNavigationController controller) {
         if (controller == null) throw new IllegalArgumentException("controller");
@@ -61,7 +61,9 @@ public final class PathDebugRenderer {
     }
 
     /**
-     * Draws an arbitrary route, for a plan that is cached or not yet followed.
+     * Draws a plan nobody follows yet.
+     *
+     * @return the number of waypoints drawn
      */
     public int render(Instance instance, NavigationPlan plan) {
         if (instance == null || plan == null) {

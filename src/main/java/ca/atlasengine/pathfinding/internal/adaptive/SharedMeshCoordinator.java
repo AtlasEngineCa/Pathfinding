@@ -1,17 +1,16 @@
 package ca.atlasengine.pathfinding.internal.adaptive;
 
 import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshHandle;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshRetention;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
-import ca.atlasengine.pathfinding.adaptive.SharedNavigationRoute;
-import ca.atlasengine.pathfinding.adaptive.SharedRouteMesh;
+import ca.atlasengine.pathfinding.SharedMeshPolicy;
+import ca.atlasengine.pathfinding.SharedMeshRetention;
+import ca.atlasengine.pathfinding.SharedMeshSource;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.RouteLength;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.influence.Influences;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
@@ -166,7 +165,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         // only reaches a follower when it still matches the request that is
         // being answered, including the exact, never-merged source.
         Optional<NavigationPlan> shared = region.sharedPlan(source, target)
-                .map(plan -> plan.withTarget(request.target()))
+                .map(plan -> NavigationPlanParity.withTarget(plan, request.target()))
                 .filter(plan -> NavigationPlanParity.requestCompatible(request, plan));
         if (shared.isPresent()) {
             metrics.adaptiveDispatch(SharedMeshSource.SHARED_TARGET_FIELD);
@@ -187,6 +186,13 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         });
         search.whenComplete((ignored, failure) -> clearPending(actorKey, search));
         return new Dispatch(origin, future);
+    }
+
+    private static NavigationPlan pricedAs(NavigationPlan certificate, NavigationPlan plan) {
+        PathResult result = plan.result();
+        return new NavigationPlan(plan.start(), plan.target(), plan.boundingBox(), plan.profile(),
+                new PathResult(result.status(), result.nodes(), result.visitedNodes(),
+                        result.examinedNeighbors(), certificate.nodeCosts(), result.stop()));
     }
 
     private record Dispatch(SharedMeshSource source, CompletableFuture<NavigationPlan> future) {
@@ -293,7 +299,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
                 field.routeFrom(key.source)
                         .map(SharedNavigationRoute::plan)
                         .filter(plan -> NavigationPlanParity.semanticallyEquivalent(certificate, plan))
-                        .map(plan -> plan.withNodeCosts(certificate.nodeCosts()))
+                        .map(plan -> pricedAs(certificate, plan))
                         .ifPresent(plan -> published.put(key, new Published(certificate, plan)));
             } catch (IllegalStateException | IllegalArgumentException ignored) {
                 // A malformed or lossy composition is not published. Its
@@ -386,7 +392,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
                     || !NavigationPlanParity.requestCompatible(request, plan)) return;
             // Retain one canonical plan per destination class. Every request that
             // is answered from it is re-anchored on its own exact endpoints.
-            NavigationPlan retained = plan.withTarget(target.cell.representative());
+            NavigationPlan retained = NavigationPlanParity.withTarget(plan, target.cell.representative());
             region.lastRequestTick = Math.max(region.lastRequestTick, requestTick);
             if (region.certifying()) {
                 if (!region.certifyAndRetain(source, retained, target, config)) return;
@@ -732,9 +738,9 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             NavigationPlan segment = new NavigationPlan(
                     from instanceof SourceNode ? plan.start() : nodes.getFirst().asVec(),
                     terminal ? plan.target() : nodes.getLast().asVec(), plan.boundingBox(), plan.profile(),
-                    terminal ? plan.status() : PathStatus.FOUND, nodes, 0, 0,
-                    plan.nodeCosts().isEmpty() ? List.of() : plan.nodeCosts().subList(start, end),
-                    terminal ? plan.stop() : PathStop.REACHED);
+                    new PathResult(terminal ? plan.status() : PathStatus.FOUND, nodes, 0, 0,
+                            plan.nodeCosts().isEmpty() ? List.of() : plan.nodeCosts().subList(start, end),
+                            terminal ? plan.stop() : PathStop.REACHED));
             edges.put(key, segment);
             endpoints.add(from);
             endpoints.add(to);
@@ -819,7 +825,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             EntityTraversalState state = request.entityState();
             return new Compatibility(
                     request.boundingBox(), request.profile(),
-                    NavigationInfluence.byDeclaredEquality(request.influences()),
+                    Influences.byDeclaredEquality(request.influences()),
                     request.seaLevel(), state.minBuildHeight(), state.maxBuildHeight(),
                     request.maxPathLength(), request.reachRange(),
                     request.maxVisitedMultiplier(), request.nodeSearchRange());

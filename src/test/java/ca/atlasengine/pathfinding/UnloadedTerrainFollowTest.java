@@ -1,11 +1,11 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
@@ -54,14 +54,13 @@ class UnloadedTerrainFollowTest {
             instance.loadChunk(0, 0).join();
             instance.loadChunk(1, 0).join();
             EntityCreature mob = TestWorlds.spawn(instance, type, new Pos(12.5, 40, 8.5));
-            try (NavigationSystem navigation = NavigationSystem.builder()
-                    .parallelism(1).queueCapacity(8).build()) {
+            try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                    .parallelism(1).queueCapacity(8).build())) {
                 env.tick();
-                EntityNavigationController controller = navigation.controller(mob);
+                EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
                 List<PathNode> route = route();
-                controller.follow(new NavigationPlan(mob.getPosition(), new Pos(20.5, 40, 8.5),
-                        mob.getBoundingBox(), BuiltinNavigationProfiles.forEntity(mob),
-                        PathStatus.FOUND, route, route.size(), 0, List.of()));
+                controller.follow(new NavigationPlan(mob.getPosition(), new Pos(20.5, 40, 8.5), mob.getBoundingBox(), NavigationProfile.of(mob),
+                new PathResult(PathStatus.FOUND, route, route.size(), 0, List.of(), PathStop.REACHED)));
                 instance.unloadChunk(1, 0);
 
                 assertDoesNotThrow(() -> {
@@ -85,9 +84,8 @@ class UnloadedTerrainFollowTest {
         EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(12.5, 40, 8.5));
         List<CompletableFuture<PathResult>> searches = new ArrayList<>();
         EntityNavigationController controller = new EntityNavigationController(mob,
-                new NavigationMetrics(), BuiltinNavigationProfiles.forEntity(mob), 0.18, false,
-                MovementExecutionMode.PHYSICS_VELOCITY, 0,
-                NavigationRequestFactory.entityRandomOrNull(mob),
+                ControllerConfig.builder().profile(NavigationProfile.of(mob)).movementPerTick(0.18).build(),
+                new NavigationMetrics(),
                 (key, request, priority) -> {
                     CompletableFuture<PathResult> search = new CompletableFuture<>();
                     searches.add(search);
@@ -98,7 +96,7 @@ class UnloadedTerrainFollowTest {
             controller.moveTo(new Pos(20.5, 40, 8.5));
             // A search this slow makes the next replan start from a node well ahead of the mob.
             for (int tick = 0; tick < 20; tick++) controller.tick();
-            searches.getFirst().complete(new PathResult(PathStatus.FOUND, route(), 0, 0));
+            searches.getFirst().complete(new PathResult(PathStatus.FOUND, route(), 0, 0, List.of(), PathStop.REACHED));
             controller.tick();
             assertEquals(NavigationState.FOLLOWING, controller.state());
             instance.unloadChunk(1, 0);

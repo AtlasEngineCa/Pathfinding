@@ -1,35 +1,33 @@
 package ca.atlasengine.pathfinding.terrain;
 
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
 /**
- * Which openable block families a mob may toggle, and whether it closes them
- * again behind itself.
+ * Which doors, trapdoors and gates a mob may open, and whether it closes them
+ * behind itself. The mob must also be allowed to walk through them; see
+ * {@link NavigationProfile.Builder#canPassDoors(boolean)}.
  *
- * <p>Built-in mobs only ever open doors. {@code InteractWithDoor} and
- * {@code OpenDoorGoal} act on {@code DoorBlock} states inside
- * {@code BlockTags.MOB_INTERACTABLE_DOORS}, and no goal or behavior toggles a
- * trapdoor or a fence gate; ordinary ground navigation prices a closed fence
- * gate as an ordinary impassable {@code FENCE}. {@link #STANDARD} therefore
- * covers doors alone and never closes, which is exactly what
- * {@code canOpenDoors} has always meant here. Trapdoors, fence gates, the iron
- * door and trapdoor, and closing behind are library extensions that stay off
- * until an integration asks for them; {@link #EVERYTHING} asks for all of the
- * families at once.</p>
+ * @param families     the kinds it opens
+ * @param closesBehind whether it closes what it opened once it is through
+ * @param closeRange   blocks from which it still closes one; any farther and it stays open
  */
 public record BlockManipulationCapabilities(
         Set<OpenableBlockFamily> families,
         boolean closesBehind,
         double closeRange
 ) {
-    /** {@code InteractWithDoor.SKIP_CLOSING_DOOR_IF_FURTHER_AWAY_THAN}. */
+    /** Three blocks. */
     public static final double DEFAULT_CLOSE_RANGE = 3.0;
 
+    /** Opens nothing. */
     public static final BlockManipulationCapabilities DISABLED = of();
+
+    /** Opens doors by hand and leaves them open. */
     public static final BlockManipulationCapabilities STANDARD = of(OpenableBlockFamily.DOOR);
-    /** Every family there is, iron included: a mob no door, trapdoor or gate keeps out. */
+    /** Opens every kind, iron included. */
     public static final BlockManipulationCapabilities EVERYTHING = of(OpenableBlockFamily.values());
 
     public BlockManipulationCapabilities {
@@ -41,18 +39,22 @@ public record BlockManipulationCapabilities(
         families = families.isEmpty() ? Set.of() : Collections.unmodifiableSet(EnumSet.copyOf(families));
     }
 
+    /** Opens these kinds and leaves them open. */
     public static BlockManipulationCapabilities of(OpenableBlockFamily... families) {
         return new BlockManipulationCapabilities(Set.of(families), false, DEFAULT_CLOSE_RANGE);
     }
 
+    /** Whether it opens anything. */
     public boolean enabled() {
         return !families.isEmpty();
     }
 
+    /** Whether it opens this kind. */
     public boolean manipulates(OpenableBlockFamily family) {
         return family != null && families.contains(family);
     }
 
+    /** The same with one kind added or removed. */
     public BlockManipulationCapabilities withFamily(OpenableBlockFamily family, boolean allowed) {
         if (family == null) throw new IllegalArgumentException("family");
         if (manipulates(family) == allowed) return this;
@@ -66,11 +68,12 @@ public record BlockManipulationCapabilities(
         return new BlockManipulationCapabilities(updated, closesBehind, closeRange);
     }
 
-    /** Closes manipulated blocks again at the baseline three-block range. */
+    /** The same, closing behind itself within {@link #DEFAULT_CLOSE_RANGE}. */
     public BlockManipulationCapabilities closingBehind() {
         return closingBehind(DEFAULT_CLOSE_RANGE);
     }
 
+    /** The same, closing behind itself within a range. */
     public BlockManipulationCapabilities closingBehind(double range) {
         return new BlockManipulationCapabilities(families, true, range);
     }

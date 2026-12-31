@@ -1,9 +1,6 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
@@ -273,9 +270,7 @@ class ShapedGeometryFollowE2ETest {
         mob.setInstance(instance, new Pos(0.5, SURFACE, 0.5)).join();
         EntityNavigationController controller =
                 TestWorlds.controller(mob, service,
-                        NavigationProfile.builder(NavigationMode.GROUND,
-                                MobTraversalProfile.DEFAULT,
-                                GroundCapabilities.STANDARD).build(), 0.2);
+                        NavigationProfile.builder().build(), 0.2);
         mob.controller = controller;
         controller.moveTo(new Pos(6.5, SURFACE, 0.5));
         int settled = 0;

@@ -3,8 +3,9 @@ package ca.atlasengine.pathfinding.internal.search;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.BoxCollision;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.OpenedBlocks;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
@@ -126,7 +127,7 @@ final class ClimbSupport {
      * one as air emits a node the follower's identical test then refuses.
      */
     private boolean occupiedWhileClimbing(Point position) {
-        Block.Getter opened = evaluator.profile.openedFootprintView(evaluator.blocks, position, evaluator.box);
+        Block.Getter opened = OpenedBlocks.atWaypoint(evaluator.profile, evaluator.blocks, position, evaluator.box);
         return !BoxCollision.climbClear(opened, evaluator.box, position);
     }
 

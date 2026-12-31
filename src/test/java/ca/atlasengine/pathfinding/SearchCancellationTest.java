@@ -1,20 +1,19 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
-import ca.atlasengine.pathfinding.search.CancellationSource;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.instance.block.Block;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,21 +26,21 @@ class SearchCancellationTest {
     private static final BoundingBox BOX = new BoundingBox(0.8, 1.8, 0.8);
     /** {@code max(16, maxPathLength) * 16 * maxVisitedMultiplier}. */
     private static final int VISITED_BUDGET = 1600;
-    private final CancellationSource source = new CancellationSource();
+    private final AtomicBoolean cancelled = new AtomicBoolean();
 
     @Test
     void cancellingMidSearchReturnsTheBestPartialRoute() {
         TestWorld referenceWorld = flat();
         PathResult reference = GroundSearches.find(referenceWorld,
-                new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5), BOX, MobTraversalProfile.DEFAULT,
-                100, 1, GroundCapabilities.STANDARD, SearchControl.NONE);
+                new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5), BOX, NavigationProfile.DEFAULT,
+                100, 1, NavigationProfile.DEFAULT, SearchControl.NONE);
         assertTrue(reference.found());
         long cancelAt = Math.max(1, referenceWorld.reads() / 2);
 
         TestWorld world = flat();
         PathResult result = GroundSearches.find(cancellingAfter(world, cancelAt),
-                new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5), BOX, MobTraversalProfile.DEFAULT,
-                100, 1, GroundCapabilities.STANDARD, control());
+                new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5), BOX, NavigationProfile.DEFAULT,
+                100, 1, NavigationProfile.DEFAULT, control());
 
         assertEquals(PathStatus.CANCELLED, result.status());
         assertFalse(result.nodes().isEmpty());
@@ -58,7 +57,7 @@ class SearchCancellationTest {
         TestWorld referenceWorld = flat();
         NavigationRequest referenceRequest = NavigationRequest.builder(referenceWorld,
                         new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5),
-                        BOX, BuiltinNavigationProfiles.forEntityType(
+                        BOX, NavigationProfile.of(
                                 EntityType.ZOMBIE))
                 .maxPathLength(100)
                 .build();
@@ -69,7 +68,7 @@ class SearchCancellationTest {
         PathResult result = new EntityPathfinder().findPath(
                 NavigationRequest.builder(cancellingAfter(world, cancelAt),
                                 new Pos(-30.5, 1, 0.5), new Pos(30.5, 1, 0.5),
-                                BOX, BuiltinNavigationProfiles.forEntityType(
+                                BOX, NavigationProfile.of(
                                         EntityType.ZOMBIE))
                         .maxPathLength(100)
                         .build(), control());
@@ -84,8 +83,8 @@ class SearchCancellationTest {
     void cancellingBeforeTheFirstExpansionStillReportsTheStartNode() {
         TestWorld world = flat();
         PathResult result = GroundSearches.find(cancellingAfter(world, 0), new Pos(-30.5, 1, 0.5),
-                new Pos(30.5, 1, 0.5), BOX, MobTraversalProfile.DEFAULT, 100, 1,
-                GroundCapabilities.STANDARD, control());
+                new Pos(30.5, 1, 0.5), BOX, NavigationProfile.DEFAULT, 100, 1,
+                NavigationProfile.DEFAULT, control());
 
         assertEquals(PathStatus.CANCELLED, result.status());
         assertEquals(1, result.nodes().size(), result::toString);
@@ -100,7 +99,7 @@ class SearchCancellationTest {
                 NavigationRequest.builder(cancellingAfter(world, 70),
                                 new Pos(0.5, 1, 0.5), new Pos(30.5, 1, 0.5),
                                 new BoundingBox(16, 8, 16),
-                                BuiltinNavigationProfiles.forEntityType(
+                                NavigationProfile.of(
                                         EntityType.ALLAY))
                         .maxPathLength(64)
                         .build(), control());
@@ -112,9 +111,9 @@ class SearchCancellationTest {
 
     @Test
     void cancellationWinsEvenWithNoExpansionBudget() {
-        source.cancel();
+        cancelled.set(true);
         var request = NavigationRequest.builder(flat(), new Pos(0, 1, 0), new Pos(6, 1, 0),
-                        BOX, BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE))
+                        BOX, NavigationProfile.of(EntityType.ZOMBIE))
                 .maxVisitedMultiplier(0.0001).build();
         var result = new EntityPathfinder().findPath(request, control());
         assertEquals(PathStatus.CANCELLED, result.status());
@@ -124,10 +123,10 @@ class SearchCancellationTest {
 
     @Test
     void veryLongTimeoutSaturatesWithoutFailingSubmission() {
-        var control = SearchControl.withTimeout(source.token(), java.time.Duration.ofDays(1_000_000));
+        var control = SearchControl.timeout(java.time.Duration.ofDays(1_000_000));
+        assertFalse(control.interruptible(), "a deadline beyond the clock's range is none at all");
         assertFalse(control.timedOut());
-        source.cancel();
-        assertTrue(control.interrupted());
+        assertFalse(control.interrupted());
     }
 
     private static void assertConnected(PathResult result) {
@@ -143,13 +142,13 @@ class SearchCancellationTest {
 
     private Block.Getter cancellingAfter(TestWorld world, long reads) {
         return (x, y, z, condition) -> {
-            if (world.reads() > reads) source.cancel();
+            if (world.reads() > reads) cancelled.set(true);
             return world.getBlock(x, y, z, condition);
         };
     }
 
     private SearchControl control() {
-        return new SearchControl(source.token(), Long.MAX_VALUE);
+        return new SearchControl(cancelled::get, Long.MAX_VALUE);
     }
 
     private static TestWorld flat() {

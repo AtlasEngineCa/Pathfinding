@@ -1,21 +1,19 @@
 package ca.atlasengine.pathfinding.examples;
 
+import ca.atlasengine.pathfinding.MoveOptions;
+import ca.atlasengine.pathfinding.NavigationConfig;
+import ca.atlasengine.pathfinding.NavigationPlan;
 import ca.atlasengine.pathfinding.NavigationSystem;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshStatus;
+import ca.atlasengine.pathfinding.SharedMeshStatus;
+import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
-import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.kyori.adventure.text.Component;
@@ -28,6 +26,7 @@ import net.minestom.server.entity.Player;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /** One method per {@code /nav} demo. */
@@ -58,70 +57,49 @@ public final class Demos {
         say(session, "Run. It was told to chase(player) once.");
     }
 
-    /** Platform jumping: off in every baseline profile, on here. */
+    /** Jumping gaps, which no built-in mob does until it is allowed to. */
     public static void jump(DemoSession session) {
         session.player().teleport(DemoWorld.JUMP_VIEW);
-        NavigationProfile base = BuiltinNavigationProfiles
-                .forEntityType(EntityType.ZOMBIE);
-        // Physical ability is never inferred from terrain. A mob crosses the
-        // gap only because a profile said its body can.
-        NavigationProfile jumping = base.withGroundCapabilities(
-                base.groundCapabilities().withPlatformJump(
-                        PlatformJumpCapabilities.acrossGaps(1)));
+        NavigationModifiers jumping = NavigationModifiers.builder()
+                .platformJump(PlatformJumpCapabilities.acrossGaps(1))
+                .build();
 
-        session.spawn(EntityType.ZOMBIE, "jump: enabled",
-                        DemoWorld.JUMP_START, jumping)
+        session.spawn(EntityType.ZOMBIE, "jump: enabled", DemoWorld.JUMP_START, jumping)
                 .moveTo(DemoWorld.JUMP_GOAL);
-        session.spawn(EntityType.ZOMBIE, "jump: default",
-                        DemoWorld.JUMP_START_PLAIN)
+        session.spawn(EntityType.ZOMBIE, "jump: default", DemoWorld.JUMP_START_PLAIN)
                 .moveTo(DemoWorld.JUMP_GOAL_PLAIN);
-        say(session, "The default mob stops at the lip with a PARTIAL route.");
+        say(session, "The default mob stops at the edge: its path is PARTIAL.");
     }
 
-    /** Door manipulation, including closing behind, which baseline never does. */
+    /** Opening doors, and closing them again. */
     public static void doors(DemoSession session) {
         session.player().teleport(DemoWorld.DOORS_VIEW);
-        NavigationProfile base = BuiltinNavigationProfiles
-                .forEntityType(EntityType.ZOMBIE);
-        NavigationProfile polite = base.withMobProfile(
-                MobTraversalProfile.builder("polite_zombie")
-                        .from(base.mobProfile())
-                        .blockManipulation(BlockManipulationCapabilities
-                                .STANDARD.closingBehind())
-                        .build());
+        NavigationModifiers polite = NavigationModifiers.builder()
+                .blockManipulation(BlockManipulationCapabilities.STANDARD.closingBehind())
+                .build();
 
-        session.spawn(EntityType.ZOMBIE, "doors: enabled",
-                        DemoWorld.DOORS_START, polite)
+        session.spawn(EntityType.ZOMBIE, "doors: enabled", DemoWorld.DOORS_START, polite)
                 .moveTo(DemoWorld.DOORS_GOAL);
-        session.spawn(EntityType.ZOMBIE, "doors: default",
-                        DemoWorld.DOORS_START_PLAIN)
+        session.spawn(EntityType.ZOMBIE, "doors: default", DemoWorld.DOORS_START_PLAIN)
                 .moveTo(DemoWorld.DOORS_GOAL_PLAIN);
-        say(session, "Built-in mobs open doors and leave them open; closing "
-                + "behind is opt-in.");
+        say(session, "A zombie opens no doors unless allowed to. Villagers and piglins do by themselves.");
     }
 
-    /**
-     * Planned climbing. Minecraft physics understands ladders, but its ground
-     * A* never generates a vertical edge through one, so this stays off.
-     */
+    /** Climbing ladders, which no built-in mob plans until it is allowed to. */
     public static void climb(DemoSession session) {
         session.player().teleport(DemoWorld.CLIMB_VIEW);
-        NavigationProfile base = BuiltinNavigationProfiles
-                .forEntityType(EntityType.ZOMBIE);
-        NavigationProfile climbing = base.withGroundCapabilities(
-                base.groundCapabilities().withClimbables(
-                        ClimbableCapabilities.STANDARD));
+        NavigationModifiers climbing = NavigationModifiers.builder()
+                .climbables(ClimbableCapabilities.STANDARD)
+                .build();
 
-        session.spawn(EntityType.ZOMBIE, "climb: enabled",
-                        DemoWorld.CLIMB_START, climbing)
+        session.spawn(EntityType.ZOMBIE, "climb: enabled", DemoWorld.CLIMB_START, climbing)
                 .moveTo(DemoWorld.CLIMB_GOAL);
-        session.spawn(EntityType.ZOMBIE, "climb: default",
-                        DemoWorld.CLIMB_START_PLAIN)
+        session.spawn(EntityType.ZOMBIE, "climb: default", DemoWorld.CLIMB_START_PLAIN)
                 .moveTo(DemoWorld.CLIMB_GOAL_PLAIN);
-        say(session, "The default mob never plans a route into the ladder.");
+        say(session, "The default mob never plans a route up the ladder.");
     }
 
-    /** The navigation family follows the entity type, with no extra wiring. */
+    /** Swimming. The entity type decides how a mob gets around, so there is nothing to set up. */
     public static void swim(DemoSession session) {
         session.player().teleport(DemoWorld.POND_VIEW);
         session.spawn(EntityType.COD, "swim", DemoWorld.SWIM_START)
@@ -130,6 +108,7 @@ public final class Demos {
                 + "over the submerged wall.");
     }
 
+    /** Flying, likewise. */
     public static void fly(DemoSession session) {
         session.player().teleport(DemoWorld.FLY_VIEW);
         session.spawn(EntityType.BEE, "fly", DemoWorld.FLY_START)
@@ -138,64 +117,36 @@ public final class Demos {
                 + "three dimensions.");
     }
 
-    /**
-     * A mob the game does not ship, composed from four immutable pieces that
-     * answer four separate questions.
-     */
+    /** A mob of our own: its costs, its body, a custom block, and a road it may not use. */
     public static void custom(DemoSession session) {
         session.player().teleport(DemoWorld.CUSTOM_VIEW);
 
-        // What a block the library has never heard of actually is, named in
-        // the baseline vocabulary. null declines, so baseline is untouched.
-        TerrainClassification arcane = TerrainClassification.keyed(
-                block -> DemoWorld.HAZARD.key().equals(block.key())
-                        ? TerrainType.DAMAGING : null,
-                "examples:arcane@1");
+        // Magenta wool stands in for a custom block that hurts.
+        TerrainClassification hazard = TerrainClassification.ofBlocks(
+                Map.of(DemoWorld.HAZARD, TerrainType.DAMAGING));
 
-        // What terrain costs, and what the mob may pass or open.
-        MobTraversalProfile courier = MobTraversalProfile.builder("courier")
-                .from(MobTraversalProfile.ANIMAL)
-                .malus(TerrainType.DAMAGING, 12)   // singed, not stopped
-                .canOpenDoors(true)
-                .classification(arcane)
+        NavigationProfile profile = NavigationProfile.builder()
+                .terrainCost(TerrainType.DAMAGING, 12)   // walks 12 blocks further to avoid it
+                .classification(hazard)
+                .platformJump(PlatformJumpCapabilities.acrossGaps(1))
                 .build();
 
-        // What the body can physically do.
-        GroundCapabilities body = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.acrossGaps(1));
+        NavigationInfluence closedRoad = NavigationInfluence.forbid(NavigationArea.blocks(
+                DemoWorld.CLOSED_ROAD_FIRST, DemoWorld.CLOSED_ROAD_LAST));
 
-        NavigationProfile profile = NavigationProfile.builder(NavigationMode.GROUND, courier,
-                body).prefersShallowWater(// allowBreaching
-                false).avoidSun(// prefersShallowWater
-                false).build();  // avoidSun
-
-        // What this one request wants, on top of all of that.
-        NavigationInfluence closedRoad = NavigationZoneInfluence.blocks(
-                DemoWorld.CLOSED_ROAD_FIRST, DemoWorld.CLOSED_ROAD_LAST,
-                true, 0, "closed-road");
-
-        session.spawn(EntityType.HUSK, "custom", DemoWorld.CUSTOM_START,
-                        profile)
+        session.spawn(EntityType.HUSK, "custom", DemoWorld.CUSTOM_START, profile)
                 .controller()
-                .moveTo(DemoWorld.CUSTOM_GOAL, List.of(closedRoad),
-                        NavigationModifiers.NONE);
-        say(session, "It skirts the magenta wool it prices as damaging, jumps "
-                + "the gap, and refuses the gold zone.");
+                .moveTo(DemoWorld.CUSTOM_GOAL, MoveOptions.of(closedRoad));
+        say(session, "It walks around the magenta wool, jumps the gap, and stays off the gold road.");
     }
 
     /** Several ground-navigation edge cases forced into one continuous route. */
     public static void gauntlet(DemoSession session) {
         session.player().teleport(DemoWorld.GAUNTLET_VIEW);
-        NavigationProfile base = BuiltinNavigationProfiles
-                .forEntityType(EntityType.ZOMBIE);
-        NavigationProfile capable = base
-                .withGroundCapabilities(base.groundCapabilities()
-                        .withPlatformJump(
-                                PlatformJumpCapabilities.acrossGaps(1)))
-                .withMobProfile(MobTraversalProfile.builder("gauntlet_zombie")
-                        .from(base.mobProfile())
-                        .blockManipulation(BlockManipulationCapabilities.STANDARD)
-                        .build());
+        NavigationModifiers capable = NavigationModifiers.builder()
+                .platformJump(PlatformJumpCapabilities.acrossGaps(1))
+                .canOpenDoors(true)
+                .build();
 
         session.spawn(EntityType.ZOMBIE, "gauntlet",
                         DemoWorld.GAUNTLET_START, capable)
@@ -212,7 +163,7 @@ public final class Demos {
                         DemoWorld.DYNAMIC_START)
                 .moveTo(DemoWorld.DYNAMIC_GOAL);
         say(session, "Place or break blocks on the green particle route. "
-                + "Affected controllers should replan immediately.");
+                + "Mobs whose path you change replan at once.");
     }
 
     /** Many mobs converging on one target, planned through the shared mesh. */
@@ -225,54 +176,41 @@ public final class Demos {
                     DemoWorld.PLAZA.x() + Math.cos(angle) * CROWD_RADIUS,
                     DemoWorld.GROUND,
                     DemoWorld.PLAZA.z() + Math.sin(angle) * CROWD_RADIUS);
-            session.spawnPursuer(EntityType.ZOMBIE, at, player, 0);
+            session.spawnPursuer(EntityType.ZOMBIE, at, player);
         }
         say(session, count + " pursuers are planning through the shared mesh. "
                 + "Walk around, then run /nav metrics: a field is reused when "
                 + "you return to a cell some pursuer already planned to.");
     }
 
-    /**
-     * Backpressure. A shed submission completes normally with an empty result
-     * whose status is SHED: the caller keeps the route it already has and asks
-     * again later. This is the one place a second system exists, because a
-     * shed is what a full queue looks like and the demo system is not full.
-     */
+    /** What a full queue looks like: the search is shed, and its plan says so. */
     public static void shed(DemoSession session) {
-        Player player = session.player();
-        NavigationProfile profile = BuiltinNavigationProfiles
-                .forEntityType(EntityType.ZOMBIE);
         NavigationRequest request = NavigationRequest.builder(
-                        player.getInstance(), DemoWorld.MAZE_START,
+                        session.player().getInstance(), DemoWorld.MAZE_START,
                         DemoWorld.MAZE_GOAL, new BoundingBox(0.6, 1.95, 0.6),
-                        profile)
-                .maxPathLength(64)
+                        NavigationProfile.of(EntityType.ZOMBIE))
                 .build();
 
-        long shed;
-        long routed;
-        try (NavigationSystem tiny = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(1).build()) {
-            List<CompletableFuture<PathResult>> burst = new ArrayList<>();
+        // A second system, because the demo's own queue is not full.
+        NavigationConfig tinyQueue = NavigationConfig.builder().parallelism(1).queueCapacity(1).build();
+        try (NavigationSystem tiny = NavigationSystem.create(tinyQueue)) {
+            List<CompletableFuture<NavigationPlan>> burst = new ArrayList<>();
             for (int index = 0; index < SHED_BURST; index++) {
-                burst.add(tiny.submit(request));
+                burst.add(tiny.plan(request));
             }
-            List<PathResult> results = burst.stream()
-                    .map(CompletableFuture::join).toList();
-            shed = results.stream().filter(PathResult::shed).count();
-            routed = results.stream().filter(PathResult::found).count();
+            List<NavigationPlan> plans = burst.stream().map(CompletableFuture::join).toList();
+            header(session, "full queue");
+            say(session, SHED_BURST + " searches against a queue of one: "
+                    + plans.stream().filter(NavigationPlan::found).count() + " found a path, "
+                    + plans.stream().filter(NavigationPlan::shed).count() + " were shed.");
         }
-
-        header(session, "backpressure");
-        say(session, SHED_BURST + " submissions against a queue of one: "
-                + routed + " routed, " + shed + " shed.");
-        say(session, "A shed future completes normally. It is not a failure "
-                + "and not an exception: keep the current route, retry later.");
+        say(session, "A shed plan completes normally. Keep the current path and ask again later.");
     }
 
+    /** The counts and timings an operator would watch. */
     public static void metrics(DemoSession session) {
         NavigationSystem navigation = session.navigation();
-        NavigationMetricsSnapshot snapshot = navigation.metricsSnapshot();
+        NavigationMetricsSnapshot snapshot = navigation.metrics();
         NavigationMetricsSnapshot.SearchCounts searches = snapshot.searches();
         SharedMeshStatus mesh = navigation.sharedMesh().status();
 
@@ -280,7 +218,7 @@ public final class Demos {
         say(session, String.format(Locale.ROOT,
                 "searches  submitted=%d completed=%d shed=%d superseded=%d "
                         + "inFlight=%d",
-                searches.submitted(), searches.completed(), searches.rejected(),
+                searches.submitted(), searches.completed(), searches.shed(),
                 searches.superseded(), searches.inFlight()));
         say(session, String.format(Locale.ROOT,
                 "latency   p50=%dus p90=%dus p99=%dus | queueWait p99=%dus",
@@ -303,10 +241,9 @@ public final class Demos {
                 snapshot.controllerOutcomes().travelStallRate()));
         say(session, String.format(Locale.ROOT,
                 "mesh      enabled=%b requests=%d sharedHitRate=%.3f "
-                        + "(of all adaptive dispatch %.3f) regions=%d "
+                        + "regions=%d "
                         + "exhausted=%b stalePlans=%d",
                 mesh.enabled(), mesh.meshRequests(), mesh.sharedHitRate(),
-                snapshot.adaptiveSources().sharedHitRate(),
                 mesh.regions().regions(), mesh.regionsExhausted(),
                 snapshot.stalePlans()));
         say(session, "Counters are cumulative. A rate is the difference "

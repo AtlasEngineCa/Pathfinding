@@ -3,8 +3,8 @@ package ca.atlasengine.pathfinding.internal.movement;
 import ca.atlasengine.pathfinding.internal.LoadedBlocks;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.result.PathNode;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.collision.CollisionUtils;
@@ -30,7 +30,7 @@ public final class RouteGeometry {
 
     public boolean isClimbableWaypoint(PathNode node) {
         Instance instance = context.entity().getInstance();
-        return context.profile().groundCapabilities().climbables().enabled() && instance != null
+        return context.profile().climbables().enabled() && instance != null
                 && BlockTraversalData.isClimbableAt(
                         LoadedBlocks.view(instance), node.graphX(), node.graphY(), node.graphZ());
     }
@@ -128,7 +128,7 @@ public final class RouteGeometry {
             // the loaded area lie in chunks that are not loaded.
             type = TerrainClassifier.classifyAnchored(
                     LoadedBlocks.view(instance), node.graphX(), node.graphY(), node.graphZ(),
-                    entity.getBoundingBox(), context.profile().mobProfile());
+                    entity.getBoundingBox(), context.profile());
         }
         return permitsCornerCut(type);
     }

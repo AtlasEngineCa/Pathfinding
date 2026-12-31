@@ -13,89 +13,66 @@ import net.minestom.server.coordinate.Point;
 import java.util.List;
 
 /**
- * Immutable, world-independent output that can be stored or given directly
- * to an entity follower.
+ * A search result together with the request it answers. It holds no reference
+ * to the world, so it can be stored and handed to
+ * {@link EntityNavigationController#follow} later.
  *
- * <p>{@code nodeCosts} is either empty or holds exactly one charged cost per
- * entry of {@code nodes}, in the same order. Composed routes therefore price
- * every cell or none of them; a plan never reports a partially priced route.
- * </p>
+ * @param start       where the path starts
+ * @param target      where it was asked to lead
+ * @param boundingBox the body it fits
+ * @param profile     the profile it was planned for
+ * @param result      the path, or why there is none
  */
 public record NavigationPlan(
-        Point start,
-        Point target,
-        BoundingBox boundingBox,
-        NavigationProfile profile,
-        PathStatus status,
-        List<PathNode> nodes,
-        int visitedNodes,
-        int examinedNeighbors,
-        List<PathNodeCost> nodeCosts,
-        PathStop stop
-) {
+        Point start, Point target, BoundingBox boundingBox, NavigationProfile profile, PathResult result) {
     public NavigationPlan {
-        if (start == null || target == null || boundingBox == null || profile == null
-                || status == null || nodes == null || nodeCosts == null
-                || visitedNodes < 0 || examinedNeighbors < 0
-                || (!nodeCosts.isEmpty() && nodeCosts.size() != nodes.size())) {
+        if (start == null || target == null || boundingBox == null || profile == null || result == null
+                || result.status() == null || result.visitedNodes() < 0 || result.examinedNeighbors() < 0
+                || (!result.nodeCosts().isEmpty() && result.nodeCosts().size() != result.nodes().size())) {
             throw new IllegalArgumentException("invalid navigation plan");
         }
-        if (stop == null) stop = PathStop.NOT_SEARCHED;
         start = start.asVec();
         target = target.asVec();
-        try {
-            nodes = List.copyOf(nodes);
-            nodeCosts = List.copyOf(nodeCosts);
-        } catch (NullPointerException nullElement) {
-            throw new IllegalArgumentException("null waypoint or node cost", nullElement);
-        }
     }
 
-    /** Keeps the route, its work counters, and its per-cell charged costs. */
-    public NavigationPlan(Point start, Point target, BoundingBox boundingBox, NavigationProfile profile,
-                          PathStatus status, List<PathNode> nodes, int visitedNodes,
-                          int examinedNeighbors, List<PathNodeCost> nodeCosts) {
-        this(start, target, boundingBox, profile, status, nodes, visitedNodes, examinedNeighbors,
-                nodeCosts, status == PathStatus.FOUND ? PathStop.REACHED : PathStop.NOT_SEARCHED);
-    }
-
+    /** The plan a request and its result make. */
     public static NavigationPlan from(NavigationRequest request, PathResult result) {
         if (request == null || result == null) {
             throw new IllegalArgumentException("request and result");
         }
-        return new NavigationPlan(request.start(), request.target(), request.boundingBox(),
-                request.profile(), result.status(), result.nodes(), result.visitedNodes(),
-                result.examinedNeighbors(), result.nodeCosts(), result.stop());
+        return new NavigationPlan(
+                request.start(), request.target(), request.boundingBox(), request.profile(), result);
     }
 
+    public PathStatus status() {
+        return result.status();
+    }
+
+    public PathStop stop() {
+        return result.stop();
+    }
+
+    /** The waypoints, or an empty list. */
+    public List<PathNode> nodes() {
+        return result.nodes();
+    }
+
+    public List<PathNodeCost> nodeCosts() {
+        return result.nodeCosts();
+    }
+
+    /** Whether the path reaches the target. */
+    public boolean found() {
+        return result.found();
+    }
+
+    /** Whether the queue was full, so that no search ran. Keep the current path and ask again later. */
+    public boolean shed() {
+        return result.shed();
+    }
+
+    /** Whether there is a path to follow, even one that ends short of the target. */
     public boolean usable() {
-        return (status == PathStatus.FOUND || status == PathStatus.PARTIAL) && !nodes.isEmpty();
-    }
-
-    /**
-     * The same route answering a request whose destination differs only in
-     * ways no search can observe. The start is left alone so the
-     * parity gate still compares it bit for bit.
-     */
-    public NavigationPlan withTarget(Point newTarget) {
-        if (target.equals(newTarget)) return this;
-        return new NavigationPlan(start, newTarget, boundingBox, profile, status, nodes,
-                visitedNodes, examinedNeighbors, nodeCosts, stop);
-    }
-
-    /** The same route priced as one whole search charged it. */
-    public NavigationPlan withNodeCosts(List<PathNodeCost> costs) {
-        if (costs == nodeCosts) return this;
-        return new NavigationPlan(start, target, boundingBox, profile, status, nodes,
-                visitedNodes, examinedNeighbors, costs, stop);
-    }
-
-    /**
-     * The search result this plan carries, including the per-cell costs the
-     * graph search charged. It equals a fresh {@link
-     * ca.atlasengine.pathfinding.search.EntityPathfinder} result for the same request.
-     */
-    public PathResult result() {
-        return new PathResult(status, nodes, visitedNodes, examinedNeighbors, nodeCosts, stop);
+        return (status() == PathStatus.FOUND || status() == PathStatus.PARTIAL) && !nodes().isEmpty();
     }
 }

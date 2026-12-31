@@ -1,8 +1,9 @@
 package ca.atlasengine.pathfinding.internal.search;
 
 import ca.atlasengine.pathfinding.internal.JumpArc;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.OpenedBlocks;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
@@ -90,7 +91,7 @@ final class PlatformJumpSupport {
      */
     private boolean unwalkable(int x, int y, int z) {
         TerrainType type = evaluator.type(x, y, z);
-        if (type == TerrainType.OPEN || evaluator.profile.malus(type) < 0) return true;
+        if (type == TerrainType.OPEN || evaluator.profile.terrainCost(type) < 0) return true;
         return (evaluator.width > 1 || evaluator.depth > 1) && !fullSupport(x, y, z, false);
     }
 
@@ -142,7 +143,7 @@ final class PlatformJumpSupport {
         if (JumpArc.peak(rise, clearance) + JumpArc.headroom(rise, clearance) > headroom) return false;
         // The landing footprint is read in the states BlockManipulator opens
         // it into. A profile that opens nothing gets the world itself.
-        Block.Getter openedLanding = evaluator.profile.openedFootprintView(evaluator.blocks, to, evaluator.box);
+        Block.Getter openedLanding = OpenedBlocks.atWaypoint(evaluator.profile, evaluator.blocks, to, evaluator.box);
         return JumpArc.clear(openedLanding, evaluator.box, from, to, clearance, sampleBudget);
     }
 

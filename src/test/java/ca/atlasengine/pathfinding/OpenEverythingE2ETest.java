@@ -86,7 +86,7 @@ class OpenEverythingE2ETest {
         EntityCreature mob = TestWorlds.spawn(instance, type, START);
         try (var service = new AsyncEntityPathfindingService(1, 8);
              var controller = TestWorlds.builtinController(mob, service, 0.15)) {
-            controller.moveTo(GOAL, modifiers);
+            controller.moveTo(GOAL, MoveOptions.of(modifiers));
             TestWorlds.tickUntil(env, controller, () -> switch (controller.state()) {
                 case COMPLETED, STUCK, FAILED -> true;
                 case PARTIAL -> controller.targetUnreachable();

@@ -8,14 +8,8 @@ import net.minestom.server.entity.Entity;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.block.Block;
 
-/**
- * Where to send a mob that is chasing another entity.
- *
- * <p>An entity's raw position is a poor destination: a target sneaking over an
- * edge stands above empty air. Pass {@link #supportedPosition(Entity)} to
- * {@link EntityNavigationController#moveTo} instead.</p>
- */
-public final class EntityTargets {
+/** Where to send a mob that is chasing another entity. */
+final class EntityTargets {
     private static final double CONTACT_EPSILON = 1.0e-4;
 
     private EntityTargets() {
@@ -26,7 +20,7 @@ public final class EntityTargets {
      * keeps a sneaking target over an edge associated with the surface it is
      * standing on rather than the empty column beneath its raw position.
      */
-    public static Point supportedPosition(Entity entity) {
+    static Point supportedPosition(Entity entity) {
         if (entity == null) throw new IllegalArgumentException("entity");
         Point position = entity.getPosition();
         Instance instance = entity.getInstance();

@@ -1,12 +1,12 @@
 package ca.atlasengine.pathfinding.internal.search;
 
 import ca.atlasengine.pathfinding.internal.Footprint;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTagIndex;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BlockTagIndex;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.instance.block.Block;
 
@@ -23,12 +23,11 @@ final class AmphibiousNodeEvaluator extends GroundNodeEvaluator {
     private final int seaLevel;
     private final int height;
 
-    AmphibiousNodeEvaluator(NavigationRequest request, MobTraversalProfile profile, SearchControl control) {
-        super(request, MobTraversalProfile.builder(profile.name() + "_amphibious_search")
-                .from(profile)
-                .malus(TerrainType.WATER, 0)
-                .malus(TerrainType.WALKABLE, 6)
-                .malus(TerrainType.WATER_BORDER, 4)
+    AmphibiousNodeEvaluator(NavigationRequest request, NavigationProfile profile, SearchControl control) {
+        super(request, profile.toBuilder()
+                .terrainCost(TerrainType.WATER, 0)
+                .terrainCost(TerrainType.WALKABLE, 6)
+                .terrainCost(TerrainType.WATER_BORDER, 4)
                 .build(), control);
         this.prefersJumpToPreferredBlocks = profile.prefersJumpToPreferredBlocks();
         this.prefersShallowWater = request.profile().prefersShallowWater();

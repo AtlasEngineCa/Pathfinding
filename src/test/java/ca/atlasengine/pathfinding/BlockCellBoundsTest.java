@@ -1,10 +1,9 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.influence.AllowedNavigationAreas;
 import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.influence.AllowedNavigationAreas;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
@@ -33,15 +32,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BlockCellBoundsTest {
     private static final BoundingBox BOX = new BoundingBox(0.6, 1.8, 0.6);
     private static final NavigationProfile ZOMBIE =
-            BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile.of(EntityType.ZOMBIE);
     private static final int FIRST = 2;
     private static final int LAST = 5;
 
     @Test
     void blockZoneForbidsEveryNamedCellIncludingTheMaximumOne() {
-        NavigationZoneInfluence zone = NavigationZoneInfluence.blocks(
-                new Vec(FIRST, 1, FIRST), new Vec(LAST, 2, LAST),
-                true, 0, "closed");
+        NavigationZoneInfluence zone = new NavigationZoneInfluence(NavigationArea.blocks(new Vec(FIRST, 1, FIRST), new Vec(LAST, 2, LAST)), true, 0);
         TestWorld world = new TestWorld();
 
         for (int x = FIRST; x <= LAST; x++) {
@@ -65,10 +62,8 @@ class BlockCellBoundsTest {
     @Test
     void blockZoneCornersAreOrderIndependent() {
         assertEquals(
-                NavigationZoneInfluence.blocks(new Vec(FIRST, 1, FIRST),
-                        new Vec(LAST, 2, LAST), true, 0, "closed"),
-                NavigationZoneInfluence.blocks(new Vec(LAST, 2, LAST),
-                        new Vec(FIRST, 1, FIRST), true, 0, "closed"));
+                new NavigationZoneInfluence(NavigationArea.blocks(new Vec(FIRST, 1, FIRST), new Vec(LAST, 2, LAST)), true, 0),
+                new NavigationZoneInfluence(NavigationArea.blocks(new Vec(LAST, 2, LAST), new Vec(FIRST, 1, FIRST)), true, 0));
     }
 
     /**
@@ -78,9 +73,7 @@ class BlockCellBoundsTest {
      */
     @Test
     void continuousZoneFromTheSameBlockCornersLeavesTheMaximumCellOpen() {
-        NavigationZoneInfluence naive = new NavigationZoneInfluence(
-                new Vec(FIRST, 1, FIRST), new Vec(LAST, 2, LAST),
-                true, 0, "closed");
+        NavigationZoneInfluence naive = new NavigationZoneInfluence(new NavigationArea(new Vec(FIRST, 1, FIRST), new Vec(LAST, 2, LAST)), true, 0);
 
         assertFalse(naive.evaluate(new TestWorld(), standing(LAST, LAST), BOX)
                         .blocked(),
@@ -89,9 +82,8 @@ class BlockCellBoundsTest {
 
     @Test
     void blockAreaAdmitsAMobStandingInEveryNamedCell() {
-        AllowedNavigationAreas road = AllowedNavigationAreas.of(
-                NavigationArea.blocks(new Vec(FIRST, 1, FIRST),
-                        new Vec(LAST, 2, LAST), "market-road"));
+        AllowedNavigationAreas road = new AllowedNavigationAreas(List.of(
+                NavigationArea.blocks(new Vec(FIRST, 1, FIRST), new Vec(LAST, 2, LAST))));
         TestWorld world = new TestWorld();
 
         for (int x = FIRST; x <= LAST; x++) {
@@ -114,12 +106,10 @@ class BlockCellBoundsTest {
      */
     @Test
     void routeRefusesEveryCellOfABlockZoneAndUsesTheGap() {
-        NavigationInfluence wall = NavigationZoneInfluence.blocks(
-                new Vec(5, 1, -6), new Vec(5, 2, 2), true, 0, "wall");
+        NavigationInfluence wall = new NavigationZoneInfluence(NavigationArea.blocks(new Vec(5, 1, -6), new Vec(5, 2, 2)), true, 0);
 
         PathResult around = route(List.of(wall));
-        PathResult through = route(List.of(new NavigationZoneInfluence(
-                new Vec(5, 1, -6), new Vec(5, 2, 2), true, 0, "wall")));
+        PathResult through = route(List.of(new NavigationZoneInfluence(new NavigationArea(new Vec(5, 1, -6), new Vec(5, 2, 2)), true, 0)));
 
         assertTrue(around.found(), around::toString);
         assertTrue(around.nodes().stream().noneMatch(node ->

@@ -1,13 +1,12 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
@@ -30,7 +29,7 @@ class PathOutputAuditTest {
     void emitRepresentativeRoutesAndVerifyTheirGeometry() {
         TestWorld flat = new TestWorld().floor(-15, 15, -15, 15, 0, Block.STONE);
         PathResult straight = GroundSearches.find(flat, new Pos(0.5, 1, 0.5), new Pos(10.5, 1, 0.5),
-                MOB, MobTraversalProfile.DEFAULT, 40, 8, GroundCapabilities.STANDARD,
+                MOB, NavigationProfile.DEFAULT, 40, 8, NavigationProfile.DEFAULT,
                 SearchControl.NONE);
         emit("straight", straight);
         assertEquals(11, straight.nodes().size());
@@ -43,7 +42,7 @@ class PathOutputAuditTest {
         TestWorld wall = new TestWorld().floor(-15, 15, -15, 15, 0, Block.STONE);
         for (int x = -2; x <= 2; x++) wall.column(x, 4, 1, 2, Block.STONE);
         PathResult detour = GroundSearches.find(wall, new Pos(0.5, 1, 0.5), new Pos(0.5, 1, 8.5),
-                MOB, MobTraversalProfile.DEFAULT, 40, 8, GroundCapabilities.STANDARD,
+                MOB, NavigationProfile.DEFAULT, 40, 8, NavigationProfile.DEFAULT,
                 SearchControl.NONE);
         emit("wall-detour", detour);
         assertTrue(detour.found());
@@ -55,7 +54,7 @@ class PathOutputAuditTest {
         TestWorld hazard = new TestWorld().floor(-10, 10, -10, 10, 0, Block.STONE)
                 .set(0, 1, 3, Block.CACTUS);
         PathResult cactus = GroundSearches.find(hazard, new Pos(0.5, 1, 0.5), new Pos(0.5, 1, 7.5),
-                MOB, MobTraversalProfile.DEFAULT, 40, 8, GroundCapabilities.STANDARD,
+                MOB, NavigationProfile.DEFAULT, 40, 8, NavigationProfile.DEFAULT,
                 SearchControl.NONE);
         emit("cactus-detour", cactus);
         assertTrue(cactus.nodes().stream().noneMatch(node ->
@@ -65,9 +64,9 @@ class PathOutputAuditTest {
 
         TestWorld wetLane = new TestWorld().floor(-3, 8, -3, 3, 0, Block.STONE);
         for (int x = 1; x <= 4; x++) wetLane.set(x, 1, 0, Block.WATER);
-        PathResult waterAvoiding = groundPath(wetLane, MobTraversalProfile.DEFAULT);
+        PathResult waterAvoiding = groundPath(wetLane, NavigationProfile.DEFAULT);
         PathResult waterPreferring = groundPath(
-                wetLane, MobTraversalProfile.CHICKEN);
+                wetLane, BuiltinMobProfiles.CHICKEN);
         emit("default-water", waterAvoiding);
         emit("floating-water-walker", waterPreferring);
         // WATER itself remains costly, while its dry border is free. The
@@ -85,8 +84,8 @@ class PathOutputAuditTest {
 
         TestWorld lavaLane = new TestWorld().floor(-3, 8, -3, 3, 0, Block.STONE)
                 .set(2, 1, 0, Block.LAVA);
-        PathResult lavaAvoiding = groundPath(lavaLane, MobTraversalProfile.DEFAULT);
-        PathResult lavaPreferring = groundPath(lavaLane, MobTraversalProfile.STRIDER);
+        PathResult lavaAvoiding = groundPath(lavaLane, NavigationProfile.DEFAULT);
+        PathResult lavaPreferring = groundPath(lavaLane, BuiltinMobProfiles.STRIDER);
         emit("default-lava", lavaAvoiding);
         emit("strider-lava", lavaPreferring);
         assertEquals(3 * Math.sqrt(2) + 3, geometricLength(lavaAvoiding), 1.0e-9,
@@ -104,7 +103,7 @@ class PathOutputAuditTest {
                                 fence, new Pos(0.5, 1, 0.5),
                                 new Pos(5.5, 1, 0.5),
                                 new BoundingBox(0.9, 1.8, 0.9),
-                                BuiltinNavigationProfiles.forEntityType(
+                                NavigationProfile.of(
                                         EntityType.CAMEL))
                         .maxPathLength(20)
                         .maxVisitedMultiplier(8)
@@ -125,7 +124,7 @@ class PathOutputAuditTest {
                                 water, new Vec(0.5, 0.5, 0.5),
                                 new Vec(4.5, 2.5, 0.5),
                                 new BoundingBox(0.6, 0.6, 0.6),
-                                BuiltinNavigationProfiles.forEntityType(
+                                NavigationProfile.of(
                                         EntityType.COD))
                         .maxPathLength(20)
                         .maxVisitedMultiplier(4)
@@ -144,9 +143,9 @@ class PathOutputAuditTest {
                 result.examinedNeighbors(), geometricLength(result), result.nodes());
     }
 
-    private static PathResult groundPath(TestWorld world, MobTraversalProfile profile) {
+    private static PathResult groundPath(TestWorld world, NavigationProfile profile) {
         return GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(5.5, 1, 0.5), MOB, profile,
-                20, 8, GroundCapabilities.STANDARD, SearchControl.NONE);
+                20, 8, NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     private static double geometricLength(PathResult result) {

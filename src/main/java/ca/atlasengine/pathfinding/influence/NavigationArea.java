@@ -1,47 +1,44 @@
 package ca.atlasengine.pathfinding.influence;
 
+import ca.atlasengine.pathfinding.internal.influence.BlockCells;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
 
 import static ca.atlasengine.pathfinding.internal.Points.finite;
 
 /**
- * An immutable axis-aligned area in which a complete entity box may move.
+ * An axis-aligned box, for {@link NavigationInfluence#forbid(NavigationArea)},
+ * {@link NavigationInfluence#penalize(NavigationArea, double)} and
+ * {@link NavigationInfluence#stayInside}.
  *
- * <p>The canonical constructor takes continuous world coordinates, so an area
- * built straight from the block coordinates it means to allow stops at the near
- * face of the maximum cell and shuts a mob out of that whole cell. Use {@link
- * #blocks} to name block cells and the continuous constructor only for
- * sub-block bounds.</p>
+ * <p>Use {@link #blocks} to name whole blocks. The constructor takes exact
+ * coordinates, where a block spans from its own coordinate to the next, so an
+ * area from 4 to 6 ends at the near side of block 6.</p>
+ *
+ * @param minimum the corner with the lowest coordinates
+ * @param maximum the opposite corner
  */
-public record NavigationArea(Point minimum, Point maximum, String name) {
+public record NavigationArea(Point minimum, Point maximum) {
     public NavigationArea {
-        if (minimum == null || maximum == null || name == null || name.isBlank()
-                || !finite(minimum) || !finite(maximum)
-                || minimum.x() > maximum.x()
-                || minimum.y() > maximum.y()
-                || minimum.z() > maximum.z()) {
+        if (minimum == null || maximum == null || !finite(minimum) || !finite(maximum)
+                || minimum.x() > maximum.x() || minimum.y() > maximum.y() || minimum.z() > maximum.z()) {
             throw new IllegalArgumentException("invalid navigation area");
         }
         minimum = BlockCells.canonical(minimum);
         maximum = BlockCells.canonical(maximum);
     }
 
-    /**
-     * An area covering whole block cells, inclusive of both named corners in
-     * any order. The cells are expanded to the continuous volume they occupy,
-     * so a mob may stand in every cell named here.
-     */
-    public static NavigationArea blocks(Point firstBlock, Point lastBlock, String name) {
+    /** The blocks from one corner to the opposite one, both included, in any order. */
+    public static NavigationArea blocks(Point firstBlock, Point lastBlock) {
         if (firstBlock == null || lastBlock == null) {
             throw new IllegalArgumentException("invalid navigation area");
         }
         return new NavigationArea(
                 BlockCells.minimumCorner(firstBlock, lastBlock),
-                BlockCells.maximumCorner(firstBlock, lastBlock), name);
+                BlockCells.maximumCorner(firstBlock, lastBlock));
     }
 
-    /** Returns true only when the entity's complete box lies inside. */
+    /** Whether a body at {@code position} lies entirely inside. */
     public boolean contains(Point position, BoundingBox box) {
         if (position == null || box == null) return false;
         return position.x() + box.minX() >= minimum.x()

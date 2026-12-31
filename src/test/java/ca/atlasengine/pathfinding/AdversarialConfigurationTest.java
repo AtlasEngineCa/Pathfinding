@@ -1,10 +1,9 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.influence.NavigationArea;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.influence.ReturnRadiusInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
+import ca.atlasengine.pathfinding.internal.influence.ReturnRadiusInfluence;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
@@ -26,19 +25,19 @@ class AdversarialConfigurationTest {
     @Test
     void verticalCapabilitiesHaveFiniteWorkBounds() {
         assertThrows(IllegalArgumentException.class,
-                () -> GroundCapabilities.builder().maxStepHeight(17).build());
+                () -> NavigationProfile.builder().maxStepHeight(17).build());
         assertThrows(IllegalArgumentException.class,
-                () -> GroundCapabilities.builder().maxFallDistance(1025).build());
-        GroundCapabilities.builder()
-                .maxStepHeight(GroundCapabilities.MAX_STEP_HEIGHT)
-                .maxFallDistance(GroundCapabilities.MAX_FALL_DISTANCE)
+                () -> NavigationProfile.builder().maxFallDistance(1025).build());
+        NavigationProfile.builder()
+                .maxStepHeight(NavigationProfile.MAX_STEP_HEIGHT)
+                .maxFallDistance(NavigationProfile.MAX_FALL_DISTANCE)
                 .build();
     }
 
     @Test
     void entityFootprintsHaveABoundedPerNodeScan() {
         TestWorld world = new TestWorld();
-        var profile = BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+        var profile = NavigationProfile.of(EntityType.ZOMBIE);
         assertThrows(IllegalArgumentException.class,
                 () -> NavigationRequest.builder(world,
                         new Pos(0, 1, 0), new Pos(1, 1, 0),
@@ -55,7 +54,7 @@ class AdversarialConfigurationTest {
         NavigationRequest request = NavigationRequest.builder(world,
                         new Pos(0.5, 1, 0.5), new Pos(3.5, 1, 0.5),
                         new BoundingBox(0.6, 1.8, 0.6),
-                        BuiltinNavigationProfiles.forEntityType(
+                        NavigationProfile.of(
                                 EntityType.ZOMBIE))
                 .build();
 
@@ -82,12 +81,9 @@ class AdversarialConfigurationTest {
     @Test
     void nonFiniteZoneBoundsAreRejectedInsteadOfBecomingInert() {
         assertThrows(IllegalArgumentException.class,
-                () -> new NavigationZoneInfluence(
-                        new Pos(Double.NaN, 0, 0), new Pos(1, 1, 1),
-                        true, 0, "corrupt"));
+                () -> new NavigationZoneInfluence(new NavigationArea(new Pos(Double.NaN, 0, 0), new Pos(1, 1, 1)), true, 0));
         assertThrows(IllegalArgumentException.class,
-                () -> new NavigationArea(new Pos(0, 0, 0),
-                        new Pos(Double.POSITIVE_INFINITY, 1, 1), "corrupt"));
+                () -> new NavigationArea(new Pos(0, 0, 0), new Pos(Double.POSITIVE_INFINITY, 1, 1)));
         assertThrows(IllegalArgumentException.class,
                 () -> new ReturnRadiusInfluence(
                         new Pos(Double.NaN, 0, 0), new Pos(0, 0, 0), 10));

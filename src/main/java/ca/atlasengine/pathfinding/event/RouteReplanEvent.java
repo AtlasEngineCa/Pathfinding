@@ -3,28 +3,25 @@ package ca.atlasengine.pathfinding.event;
 import ca.atlasengine.pathfinding.EntityNavigationController;
 
 /**
- * The controller decided to plan a new route, and why.
- *
- * <p>This announces the decision, not its result; the replacement route
- * arrives later as a {@link PathComputedEvent}, or as a {@link PathShedEvent}
- * if the system was saturated.</p>
+ * The controller decided to search for a new path. What it finds is announced
+ * later by a {@link PathComputedEvent} or {@link PathShedEvent}.
  */
 public final class RouteReplanEvent extends EntityNavigationEvent {
-    /** Why a replan was requested. */
+    /** Why a new search was needed. */
     public enum Reason {
-        /** A new destination was given to the controller. */
+        /** The target is new, has moved, or was due for its regular refresh. */
         NEW_TARGET,
-        /** A block changed near the stretch of route still to be walked. */
+        /** A block changed near the path still to be walked. */
         BLOCK_CHANGE,
-        /** The route ran out short of the target and may be extended. */
+        /** The path ended short of the target, and the way may go on from there. */
         PARTIAL_CONTINUATION,
-        /** A pending search appears lost and is being replaced. */
+        /** A search took so long that it was replaced. */
         SEARCH_STALLED,
-        /** A previous request was shed and the backoff has elapsed. */
+        /** The previous search was turned away because the queue was full. */
         SHED_RETRY,
-        /** The caller asked for one explicitly. */
+        /** {@link EntityNavigationController#recomputePath()} was called. */
         REQUESTED,
-        /** The entity changed the collision box its route was computed for. */
+        /** The mob's body changed size. */
         BOUNDING_BOX_CHANGED
     }
 

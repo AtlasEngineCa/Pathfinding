@@ -1,69 +1,80 @@
 package ca.atlasengine.pathfinding.metrics;
 
+
 /**
- * One immutable reading of every navigation counter, gauge, and latency
- * distribution.
+ * Counts and timings of a navigation system. The counts only ever grow, so
+ * compare two readings to get a rate:
  *
- * <p>Counters are cumulative and never reset, so an operator computes rates by
- * differencing two snapshots and dividing by
- * {@code capturedAtNanos} elapsed. See {@link NavigationMetrics#snapshot()} for
- * the exact consistency guarantee.</p>
+ * <pre>{@code
+ * double seconds = after.elapsedSecondsSince(before);
+ * double perSecond = (after.searches().completed() - before.searches().completed()) / seconds;
+ * long slowest = after.latency().since(before.latency()).p99Micros();
+ * }</pre>
  *
- * <p>{@code stalePlans} counts plans a follower refused because its entity
- * moved beyond the start tolerance while the search ran. Those searches still
- * completed, so this is not a search outcome; a sustained rate means replans
- * are landing later than the mob moves.</p>
+ * @param capturedAtNanos    the {@link System#nanoTime()} of this reading
+ * @param searches           what became of the searches
+ * @param latency            time from request to result, for completed searches
+ * @param queueWait          time spent waiting for a worker
+ * @param sharedMesh         where shared mesh requests got their paths
+ * @param controllerOutcomes how movements ended
+ * @param stalePlans         paths refused because the mob had moved too far from their start
+ * @param queue              the workers at the time of the reading
  */
 public record NavigationMetricsSnapshot(
         long capturedAtNanos,
         SearchCounts searches,
         LatencyDistribution latency,
         LatencyDistribution queueWait,
-        AdaptiveSourceCounts adaptiveSources,
+        SharedMeshCounts sharedMesh,
         ControllerOutcomeCounts controllerOutcomes,
         long stalePlans,
         QueueState queue) {
 
-    /** Seconds elapsed between an earlier snapshot and this one. */
+    /** Seconds between an earlier reading and this one. */
     public double elapsedSecondsSince(NavigationMetricsSnapshot earlier) {
         if (earlier == null) throw new IllegalArgumentException("earlier");
         return (capturedAtNanos - earlier.capturedAtNanos) / 1_000_000_000.0;
     }
 
     /**
-     * Cumulative search lifecycle counts. Every submitted search reaches
-     * exactly one terminal counter.
+     * What became of the searches. Each one ends in exactly one of the last five.
+     *
+     * @param submitted  asked for
+     * @param completed  ran to their end, with or without a path
+     * @param failed     threw an exception
+     * @param cancelled  cancelled by their caller
+     * @param shed       turned away because the queue was full
+     * @param superseded replaced by a newer one with the same key
      */
     public record SearchCounts(
-            long submitted, long completed, long failed, long cancelled, long rejected, long superseded) {
+            long submitted, long completed, long failed, long cancelled, long shed, long superseded) {
 
+        /** Searches that have ended, in whichever way. */
         public long terminated() {
-            return completed + failed + cancelled + rejected + superseded;
+            return completed + failed + cancelled + shed + superseded;
         }
 
-        /** Searches queued or running when the snapshot was taken. */
+        /** Searches waiting or running. */
         public long inFlight() {
             return Math.max(0, submitted - terminated());
         }
     }
 
     /**
-     * Cumulative adaptive dispatch decisions, one per adaptive request.
-     * {@code sharedTargetField} is the only outcome that answers a request
-     * without an A* search. {@code unsharedSearch} counts the requests that
-     * never consulted the mesh at all, because the caller forced individual
-     * planning or the mesh was disabled.
+     * Where shared mesh requests got their paths. The fields are named after
+     * {@link ca.atlasengine.pathfinding.SharedMeshSource}, which explains them.
      */
-    public record AdaptiveSourceCounts(
+    public record SharedMeshCounts(
             long individualSearch, long sharedTargetField, long parityCertificationSearch,
             long untrackedFallback, long unsharedSearch) {
 
+        /** All requests. */
         public long total() {
             return individualSearch + sharedTargetField + parityCertificationSearch
                     + untrackedFallback + unsharedSearch;
         }
 
-        /** Fraction of adaptive requests answered from the regional mesh. */
+        /** The share of requests answered without a search, from 0 to 1. */
         public double sharedHitRate() {
             long total = total();
             return total == 0 ? 0 : (double) sharedTargetField / total;
@@ -71,58 +82,47 @@ public record NavigationMetricsSnapshot(
     }
 
     /**
-     * Cumulative controller outcomes. One is recorded each time a controller
-     * leaves an active navigation for a terminal state.
+     * How movements ended.
      *
-     * <p>{@code travelling} re-counts the subset whose entity started outside
-     * its own arrival tolerance, plus every stall, so it never exceeds
-     * {@link #total()} and never omits a {@code stuck}.</p>
-     *
-     * <p>{@code unreachableTargets} is not one of the four outcomes and is not
-     * in {@link #total()}. It counts navigations the planner stopped offering
-     * segments for while the follower stayed healthy: the search cannot reach
-     * the goal from where the entity stands, so the caller should choose
-     * another goal. Those used to arrive as a {@code stuck} two hundred ticks
-     * later, which is why this counter rising while {@code stuck} falls is the
-     * expected shape rather than a regression.</p>
+     * @param completed          arrived
+     * @param stuck              had a path but could not walk it
+     * @param failed             the search went wrong
+     * @param cancelled          stopped
+     * @param travelling         those of the four above that had some way to go
+     * @param unreachableTargets targets given up on; the controller stays usable, so these are not in {@link #total()}
      */
     public record ControllerOutcomeCounts(
             long completed, long stuck, long failed, long cancelled,
             long travelling, long unreachableTargets) {
 
-        /** Every finished navigation, whether or not it had to move. */
+        /** All movements that ended. */
         public long total() {
             return completed + stuck + failed + cancelled;
         }
 
         /**
-         * Fraction of every finished navigation that ended in a visible
-         * stall. The denominator is {@link #total()}, which includes
-         * navigations that began inside arrival tolerance and completed on
-         * their first tick without moving; a mob standing on its goal and
-         * replanning every second contributes one such outcome per replan.
-         * Alarm on {@link #travelStallRate()} instead.
+         * The share of all movements that got stuck. Movements that began at their
+         * target count too and hide the problem, so watch {@link #travelStallRate()}.
          */
         public double stallRate() {
             long total = total();
             return total == 0 ? 0 : (double) stuck / total;
         }
 
-        /**
-         * Fraction of navigations that had ground to cover and ended in a
-         * visible stall. The denominator is {@link #travelling()}: finished
-         * navigations whose entity started outside arrival tolerance of its
-         * goal, which is every stall plus every other navigation that had to
-         * move. The numerator is unchanged and the denominator can only
-         * shrink, so this never reads below {@link #stallRate()}. This is the
-         * rate an operator should alarm on.
-         */
+        /** The share of movements with some way to go that got stuck. The one to set an alarm on. */
         public double travelStallRate() {
             return travelling == 0 ? 0 : (double) stuck / travelling;
         }
     }
 
-    /** Instantaneous worker-pool state; zero when no service is bound. */
+    /**
+     * The workers.
+     *
+     * @param activeSearches running
+     * @param queuedSearches waiting
+     * @param queueCapacity  how many may wait
+     * @param parallelism    how many may run
+     */
     public record QueueState(int activeSearches, int queuedSearches, int queueCapacity, int parallelism) {
     }
 }

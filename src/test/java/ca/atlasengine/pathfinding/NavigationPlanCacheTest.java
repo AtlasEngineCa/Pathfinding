@@ -1,11 +1,10 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.NavigationPlanCache;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
@@ -27,7 +26,7 @@ class NavigationPlanCacheTest {
         TestWorld world = new TestWorld().floor(-4, 16, -4, 4, 0, Block.STONE);
         NavigationRequest request = NavigationRequest.builder(world,
                         new Pos(0.5, 1, 0.5), new Pos(10.5, 1, 0.5), BOX,
-                        BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE))
+                        NavigationProfile.of(EntityType.ZOMBIE))
                 .maxPathLength(20)
                 .build();
         PathResult result = new EntityPathfinder().findPath(
@@ -74,13 +73,9 @@ class NavigationPlanCacheTest {
     }
 
     private static NavigationPlan simplePlan() {
-        return new NavigationPlan(new Pos(0.5, 1, 0.5),
-                new Pos(1.5, 1, 0.5), BOX,
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE),
-                PathStatus.FOUND,
-                java.util.List.of(
+        return new NavigationPlan(new Pos(0.5, 1, 0.5), new Pos(1.5, 1, 0.5), BOX, NavigationProfile.of(EntityType.ZOMBIE),
+                new PathResult(PathStatus.FOUND, java.util.List.of(
                         new PathNode(0.5, 1, 0.5, PathNode.Movement.WALK, 0, 1, 0),
-                        new PathNode(1.5, 1, 0.5, PathNode.Movement.WALK, 1, 1, 0)),
-                2, 8, List.of());
+                        new PathNode(1.5, 1, 0.5, PathNode.Movement.WALK, 1, 1, 0)), 2, 8, List.of(), PathStop.REACHED));
     }
 }

@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
@@ -149,8 +148,7 @@ class ModularControllerE2ETest {
                     TestWorlds.builtinController(cod, service, 0.2);
             cod.controller = controller;
             Pos goal = new Pos(6.5, 43.5, 0.5);
-            NavigationProfile profile = BuiltinNavigationProfiles
-                    .forEntityType(EntityType.COD);
+            NavigationProfile profile = NavigationProfile.of(EntityType.COD);
             NavigationRequest meshRequest = new NavigationRequest(
                     instance, cod.getPosition(), goal, cod.getBoundingBox(),
                     profile, 16, 1, 1, List.of(), 63,
@@ -199,8 +197,7 @@ class ModularControllerE2ETest {
                     TestWorlds.builtinController(bee, service, 0.2);
             bee.controller = controller;
             Pos goal = new Pos(6.5, 43.5, 0.5);
-            NavigationProfile profile = BuiltinNavigationProfiles
-                    .forEntityType(EntityType.BEE);
+            NavigationProfile profile = NavigationProfile.of(EntityType.BEE);
             NavigationRequest meshRequest = new NavigationRequest(
                     instance, bee.getPosition(), goal, bee.getBoundingBox(),
                     profile, 48, 1, 1, List.of(), 63,
@@ -284,8 +281,7 @@ class ModularControllerE2ETest {
                     TestWorlds.builtinController(axolotl, service, 0.16);
             axolotl.controller = controller;
             Pos goal = new Pos(8.5, 40, 0.5);
-            NavigationProfile profile = BuiltinNavigationProfiles
-                    .forEntityType(EntityType.AXOLOTL);
+            NavigationProfile profile = NavigationProfile.of(EntityType.AXOLOTL);
             NavigationRequest meshRequest = new NavigationRequest(
                     instance, axolotl.getPosition(), goal,
                     axolotl.getBoundingBox(), profile,

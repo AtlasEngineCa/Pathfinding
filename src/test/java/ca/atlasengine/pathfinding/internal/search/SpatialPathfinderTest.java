@@ -3,18 +3,16 @@ package ca.atlasengine.pathfinding.internal.search;
 import ca.atlasengine.pathfinding.TestWorld;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.search.SpatialPathfinder;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Vec;
@@ -34,28 +32,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SpatialPathfinderTest {
     private static final BoundingBox SMALL = new BoundingBox(0.6, 0.6, 0.6);
-    private final SpatialPathfinder pathfinder = new SpatialPathfinder();
+    private final EntityPathfinder pathfinder = new EntityPathfinder();
 
     @Test
     void registrySelectsEachBuiltInNavigationFamily() {
         assertEquals(NavigationMode.GROUND,
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE).mode());
+                NavigationProfile.of(EntityType.ZOMBIE).mode());
         assertEquals(NavigationMode.WALL_CLIMBER,
-                BuiltinNavigationProfiles.forEntityType(EntityType.SPIDER).mode());
+                NavigationProfile.of(EntityType.SPIDER).mode());
         assertEquals(NavigationMode.WATER,
-                BuiltinNavigationProfiles.forEntityType(EntityType.COD).mode());
+                NavigationProfile.of(EntityType.COD).mode());
         assertEquals(NavigationMode.AMPHIBIOUS,
-                BuiltinNavigationProfiles.forEntityType(EntityType.FROG).mode());
+                NavigationProfile.of(EntityType.FROG).mode());
         assertEquals(NavigationMode.FLYING,
-                BuiltinNavigationProfiles.forEntityType(EntityType.BEE).mode());
+                NavigationProfile.of(EntityType.BEE).mode());
         assertEquals(NavigationMode.FLYING,
-                BuiltinNavigationProfiles.forEntityType(EntityType.PARROT).mode());
+                NavigationProfile.of(EntityType.PARROT).mode());
         assertEquals(NavigationMode.WATER,
-                BuiltinNavigationProfiles.forEntityType(EntityType.NAUTILUS).mode());
+                NavigationProfile.of(EntityType.NAUTILUS).mode());
         assertEquals(NavigationMode.GROUND,
-                BuiltinNavigationProfiles.forEntityType(EntityType.BREEZE).mode());
-        assertTrue(BuiltinNavigationProfiles.forEntityType(EntityType.DOLPHIN).allowBreaching());
-        assertFalse(BuiltinNavigationProfiles.forEntityType(EntityType.COD).allowBreaching());
+                NavigationProfile.of(EntityType.BREEZE).mode());
+        assertTrue(NavigationProfile.of(EntityType.DOLPHIN).allowBreaching());
+        assertFalse(NavigationProfile.of(EntityType.COD).allowBreaching());
     }
 
     @Test
@@ -258,13 +256,13 @@ class SpatialPathfinderTest {
             Block medium = type == EntityType.COD ? Block.WATER : Block.AIR;
             var request = NavigationRequest.builder((x, y, z, condition) -> medium,
                             new Vec(0.5, 1, 0.5), new Vec(3.5, 1, 0.5), SMALL,
-                            BuiltinNavigationProfiles.forEntityType(type))
-                    .influences(List.of((world, point, box) -> InfluenceResult.preference(100, "preferred")))
+                            NavigationProfile.of(type))
+                    .influences(List.of((world, point, box) -> InfluenceResult.preference(100)))
                     .build();
             var path = pathfinder.findPath(request, SearchControl.NONE);
             assertTrue(path.found(), path::toString);
             assertEquals(3, path.nodes().getLast().graphX());
-            assertTrue(path.nodeCosts().stream().allMatch(cost -> cost.malus() == 0));
+            assertTrue(path.nodeCosts().stream().allMatch(cost -> cost.extraCost() == 0));
         }
     }
 
@@ -316,7 +314,7 @@ class SpatialPathfinderTest {
         NavigationInfluence blockedIntermediate = (blocks, point, box) ->
                 point.blockX() == 1 && point.blockY() == 1
                         && point.blockZ() == 0
-                        ? InfluenceResult.forbidden("dynamic barrier")
+                        ? InfluenceResult.forbidden()
                         : InfluenceResult.NONE;
 
         PathResult result = pathfinder.findPath(NavigationRequest.builder(
@@ -336,8 +334,7 @@ class SpatialPathfinderTest {
     void forbiddenWalkableCellCannotBeAFlyersStart() {
         TestWorld world = new TestWorld().set(0, 0, 0, Block.STONE);
         NavigationProfile base = flyingProfile();
-        NavigationProfile profile = base.withMobProfile(MobTraversalProfile.builder("air_only")
-                .from(base.mobProfile()).malus(TerrainType.WALKABLE, -1).build());
+        NavigationProfile profile = base.toBuilder().terrainCost(TerrainType.WALKABLE, -1).build();
         var request = NavigationRequest.builder(world, new Vec(0.5, 1, 0.5),
                         new Vec(0.5, 3, 0.5), SMALL, profile)
                 .entityState(new EntityTraversalState(false, false, Set.of(), -64, 319,
@@ -356,7 +353,7 @@ class SpatialPathfinderTest {
                 List.of(new Vec(0, 1, 0), new Vec(-1, 1, 0),
                         new Vec(1, 1, 0)));
         NavigationProfile bee =
-                BuiltinNavigationProfiles.forEntityType(EntityType.BEE);
+                NavigationProfile.of(EntityType.BEE);
 
         PathResult result = pathfinder.findPath(NavigationRequest.builder(
                         world, new Vec(0.5, 0.5, 0.5),
@@ -378,7 +375,7 @@ class SpatialPathfinderTest {
         NavigationInfluence expensiveTarget = (blocks, point, box) ->
                 point.blockX() == 1 && point.blockY() == 0
                         && point.blockZ() == 1
-                        ? InfluenceResult.penalty(100, "target")
+                        ? InfluenceResult.penalty(100)
                         : InfluenceResult.NONE;
 
         PathResult result = pathfinder.findPath(NavigationRequest.builder(
@@ -460,11 +457,10 @@ class SpatialPathfinderTest {
     @Test
     void repeatedSwimmingBreachEvaluationAccumulatesAnchorPenalty() {
         TestWorld world = new TestWorld().set(0, 0, 0, Block.WATER);
-        MobTraversalProfile swimmer = MobTraversalProfile.builder("breacher")
-                .malus(TerrainType.BREACH, 0)
+        NavigationProfile swimmer = NavigationProfile.builder()
+                .terrainCost(TerrainType.BREACH, 0)
                 .build();
-        NavigationProfile profile = NavigationProfile.builder(NavigationMode.WATER, swimmer,
-                GroundCapabilities.STANDARD)
+        NavigationProfile profile = swimmer.toBuilder().mode(NavigationMode.WATER)
                 .allowBreaching(true)
                 .build();
         NavigationRequest request = NavigationRequest.builder(
@@ -485,11 +481,10 @@ class SpatialPathfinderTest {
         TestWorld world = waterBox(0, 1, 0, 0, 0, 1)
                 .set(1, 0, 0, Block.AIR)
                 .set(1, -1, 0, Block.WATER);
-        MobTraversalProfile swimmer = MobTraversalProfile.builder("wide_breacher")
-                .malus(TerrainType.BREACH, 0)
+        NavigationProfile swimmer = NavigationProfile.builder()
+                .terrainCost(TerrainType.BREACH, 0)
                 .build();
-        NavigationProfile profile = NavigationProfile.builder(NavigationMode.WATER, swimmer,
-                GroundCapabilities.STANDARD)
+        NavigationProfile profile = swimmer.toBuilder().mode(NavigationMode.WATER)
                 .allowBreaching(true)
                 .build();
         BoundingBox wide = new BoundingBox(1.01, 0.5, 1.01);
@@ -530,15 +525,13 @@ class SpatialPathfinderTest {
     }
 
     private static NavigationProfile waterProfile(boolean breach) {
-        return NavigationProfile.builder(NavigationMode.WATER, MobTraversalProfile.WATER_ANIMAL,
-                GroundCapabilities.STANDARD)
+        return BuiltinMobProfiles.WATER_ANIMAL.toBuilder().mode(NavigationMode.WATER)
                 .allowBreaching(breach)
                 .build();
     }
 
     private static NavigationProfile flyingProfile() {
-        return NavigationProfile.builder(NavigationMode.FLYING, MobTraversalProfile.DEFAULT,
-                GroundCapabilities.STANDARD).build();
+        return NavigationProfile.builder().mode(NavigationMode.FLYING).build();
     }
 
     private static TestWorld waterBox(int minX, int maxX, int minY, int maxY,

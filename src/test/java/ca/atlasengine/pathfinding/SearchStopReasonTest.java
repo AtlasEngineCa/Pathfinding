@@ -1,15 +1,13 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.internal.movement.PartialRouteReplanner;
 import ca.atlasengine.pathfinding.internal.movement.PartialRouteReplanner.Continuation;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.movement.PartialRouteReplanner;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.result.PathStop;
-import ca.atlasengine.pathfinding.search.CancellationToken;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
@@ -57,7 +55,7 @@ class SearchStopReasonTest {
         Vec start = new Vec(0.5, 1, 0.5);
         Vec near = start.add(dx, 0, dz);
         var request = NavigationRequest.builder(blocks, start, near, new BoundingBox(0.4, 0.4, 0.4),
-                        BuiltinNavigationProfiles.forEntityType(type))
+                        NavigationProfile.of(type))
                 .reachRange(radius).nodeSearchRange(16).maxVisitedMultiplier(1.0 / 256).build();
         EntityPathfinder finder = new EntityPathfinder();
         var candidates = List.of(start.add(10, 0, 0), near);
@@ -69,7 +67,7 @@ class SearchStopReasonTest {
         assertEquals(0, result.visitedNodes());
         assertEquals(0, result.examinedNeighbors());
         assertEquals(PathStatus.TIMED_OUT, finder.findPath(request,
-                new SearchControl(CancellationToken.NONE, System.nanoTime() - 1)).status());
+                new SearchControl(() -> false, System.nanoTime() - 1)).status());
         assertEquals(PathStatus.CANCELLED, finder.findPath(request,
                 new SearchControl(() -> true, Long.MAX_VALUE)).status());
     }
@@ -334,12 +332,10 @@ class SearchStopReasonTest {
 
     private static PathResult climb(TestWorld world, Point start, Point target,
                                     double maxPathLength) {
-        NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile base = NavigationProfile.of(
                 EntityType.ZOMBIE);
-        NavigationProfile climbing = base.withGroundCapabilities(
-                base.groundCapabilities()
-                        .withClimbables(ClimbableCapabilities.STANDARD)
-                        .withHorizontalEdgeCost(true));
+        NavigationProfile climbing = base
+                        .toBuilder().climbables(ClimbableCapabilities.STANDARD).horizontalEdgeCost(true).build();
         NavigationRequest request = NavigationRequest.builder(
                         world, start, target, BOX, climbing)
                 .maxPathLength(maxPathLength)
@@ -353,7 +349,7 @@ class SearchStopReasonTest {
                                      double maxPathLength, double visited) {
         NavigationRequest request = NavigationRequest.builder(world, start,
                         target, BOX,
-                        BuiltinNavigationProfiles.forEntityType(
+                        NavigationProfile.of(
                                 EntityType.ZOMBIE))
                 .maxPathLength(maxPathLength)
                 .reachRange(1)

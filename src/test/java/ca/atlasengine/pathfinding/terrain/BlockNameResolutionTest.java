@@ -30,7 +30,7 @@ class BlockNameResolutionTest {
     @Test
     void everyNamedBlockResolvesInTheLinkedMinestom() throws IOException {
         Path source = Path.of("src/main/java/ca/atlasengine/pathfinding/"
-                + "terrain/BlockTraversalData.java");
+                + "internal/terrain/BlockTraversalData.java");
         String text = Files.readString(source);
         Matcher body = Pattern.compile(
                 "IMPASSABLE_IDS = Set\\.of\\((.*?)\\);", Pattern.DOTALL)

@@ -1,18 +1,16 @@
 package ca.atlasengine.pathfinding;
 
-/**
- * Selects how a navigation controller turns waypoints into entity movement.
- */
+/** How a controller moves its mob. */
 public enum MovementExecutionMode {
     /**
-     * Applies collision-resolved displacement immediately. Useful for
-     * deterministic compatibility and isolated controller tests.
+     * Moves the mob itself, colliding with blocks but without gravity or
+     * momentum. For servers that run their own physics, and for tests.
      */
     DIRECT_COLLISION,
 
     /**
-     * Supplies velocity and lets Minestom's normal entity tick apply
-     * collision, gravity, drag, and on-ground state.
+     * Sets the mob's velocity and lets Minestom's entity tick do the rest:
+     * collision, gravity and drag. The default.
      */
     PHYSICS_VELOCITY
 }

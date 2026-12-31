@@ -1,14 +1,14 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.internal.JumpArc;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.instance.block.Block;
@@ -85,7 +85,7 @@ class PlatformJumpTest {
 
         assertFalse(PlatformJumpCapabilities.DISABLED.enabled());
         assertEquals(PlatformJumpCapabilities.DISABLED,
-                GroundCapabilities.STANDARD.platformJump());
+                NavigationProfile.DEFAULT.platformJump());
         assertFalse(result.found(), result::toString);
         assertTrue(result.nodes().stream().noneMatch(node ->
                 node.movement() == PathNode.Movement.JUMP), result::toString);
@@ -518,8 +518,8 @@ class PlatformJumpTest {
                         .build();
 
         PathResult avoidsWater = GroundSearches.find(world, new Pos(0.5, 1, 0.5),
-                new Pos(4.5, 1, 0.5), NARROW, MobTraversalProfile.ENDERMAN, 48, 8,
-                GroundCapabilities.STANDARD.withPlatformJump(jump), SearchControl.NONE);
+                new Pos(4.5, 1, 0.5), NARROW, BuiltinMobProfiles.ENDERMAN, 48, 8,
+                NavigationProfile.DEFAULT.toBuilder().platformJump(jump).build(), SearchControl.NONE);
         PathResult wadesWater = jumpPath(world, new Pos(0.5, 1, 0.5),
                 new Pos(4.5, 1, 0.5), NARROW, jump);
 
@@ -603,8 +603,8 @@ class PlatformJumpTest {
     private PathResult jumpPath(TestWorld world, Pos start, Pos goal,
                                 BoundingBox box,
                                 PlatformJumpCapabilities jump) {
-        return GroundSearches.find(world, start, goal, box, MobTraversalProfile.DEFAULT, 48, 8,
-                GroundCapabilities.STANDARD.withPlatformJump(jump), SearchControl.NONE);
+        return GroundSearches.find(world, start, goal, box, NavigationProfile.DEFAULT, 48, 8,
+                NavigationProfile.DEFAULT.toBuilder().platformJump(jump).build(), SearchControl.NONE);
     }
 
     /**
@@ -616,13 +616,13 @@ class PlatformJumpTest {
     @ValueSource(ints = {0, 2})
     void jumpTouchingAClimbableIsStillAJump(int vineX) {
         TestWorld world = islands(2).set(vineX, 1, 0, Block.VINE);
-        GroundCapabilities capabilities = GroundCapabilities.builder()
+        NavigationProfile capabilities = NavigationProfile.builder()
                 .platformJump(PlatformJumpCapabilities.acrossGaps(1))
                 .climbables(ClimbableCapabilities.STANDARD)
                 .build();
 
         PathResult result = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(2.5, 1, 0.5), NARROW,
-                MobTraversalProfile.DEFAULT, 16, 8, capabilities, SearchControl.NONE);
+                NavigationProfile.DEFAULT, 16, 8, capabilities, SearchControl.NONE);
 
         assertTrue(result.found(), result::toString);
         assertEquals(2, result.nodes().size(), result::toString);

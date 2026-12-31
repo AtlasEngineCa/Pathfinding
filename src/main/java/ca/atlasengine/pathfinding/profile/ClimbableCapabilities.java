@@ -3,20 +3,17 @@ package ca.atlasengine.pathfinding.profile;
 import java.util.Objects;
 
 /**
- * Optional route-planning support for tagged climbable blocks.
+ * Whether a mob plans routes up and down ladders, vines and other climbable
+ * blocks. Off for every built-in mob.
  *
- * <p>Minecraft living-entity physics understands climbables, but its ordinary
- * ground node evaluator does not add vertical ladder edges. Consequently the
- * Default profiles leave this disabled. Integrations may opt in when
- * they intentionally want mobs to plan routes through ladders, vines, and
- * scaffolding.</p>
- *
- * <p>Not a record: three consecutive booleans would let a positional
- * constructor silently swap ascending for descending. Reach an instance
- * through the direction factories below.</p>
+ * <p>The cost multiplier compares climbing one block with walking one: above
+ * 1 the mob prefers stairs, below 1 it prefers the ladder.</p>
  */
 public final class ClimbableCapabilities {
+    /** Never climbs. */
     public static final ClimbableCapabilities DISABLED = new ClimbableCapabilities(false, false, false, 1);
+
+    /** Climbs both ways at the cost of walking. */
     public static final ClimbableCapabilities STANDARD = bothDirections(1);
 
     private final boolean enabled;
@@ -38,26 +35,22 @@ public final class ClimbableCapabilities {
         this.verticalCostMultiplier = verticalCostMultiplier;
     }
 
-    /** Ascends and descends, at the given vertical edge-cost multiplier. */
+    /** Climbs up and down. */
     public static ClimbableCapabilities bothDirections(double verticalCost) {
         return new ClimbableCapabilities(true, true, true, verticalCost);
     }
 
-    /** Climbs up only, so a planned route never descends a ladder. */
+    /** Climbs up, never down. */
     public static ClimbableCapabilities ascendOnly(double verticalCost) {
         return new ClimbableCapabilities(true, true, false, verticalCost);
     }
 
-    /** Climbs down only. */
+    /** Climbs down, never up. */
     public static ClimbableCapabilities descendOnly(double verticalCost) {
         return new ClimbableCapabilities(true, false, true, verticalCost);
     }
 
-    /** Names each flag, for combinations the factories above do not cover. */
-    public static Builder builder() {
-        return new Builder();
-    }
-
+    /** Whether the mob climbs at all. */
     public boolean enabled() {
         return enabled;
     }
@@ -72,10 +65,6 @@ public final class ClimbableCapabilities {
 
     public double verticalCostMultiplier() {
         return verticalCostMultiplier;
-    }
-
-    public ClimbableCapabilities withVerticalCostMultiplier(double value) {
-        return new ClimbableCapabilities(enabled, allowAscending, allowDescending, value);
     }
 
     @Override
@@ -99,41 +88,5 @@ public final class ClimbableCapabilities {
                 + ", allowAscending=" + allowAscending
                 + ", allowDescending=" + allowDescending
                 + ", verticalCostMultiplier=" + verticalCostMultiplier + "]";
-    }
-
-    /** Disabled with a multiplier of one unless stated otherwise. */
-    public static final class Builder {
-        private boolean enabled;
-        private boolean allowAscending;
-        private boolean allowDescending;
-        private double verticalCostMultiplier = 1;
-
-        private Builder() {
-        }
-
-        public Builder enabled(boolean value) {
-            enabled = value;
-            return this;
-        }
-
-        public Builder allowAscending(boolean value) {
-            allowAscending = value;
-            return this;
-        }
-
-        public Builder allowDescending(boolean value) {
-            allowDescending = value;
-            return this;
-        }
-
-        public Builder verticalCostMultiplier(double value) {
-            verticalCostMultiplier = value;
-            return this;
-        }
-
-        public ClimbableCapabilities build() {
-            return new ClimbableCapabilities(
-                    enabled, allowAscending, allowDescending, verticalCostMultiplier);
-        }
     }
 }

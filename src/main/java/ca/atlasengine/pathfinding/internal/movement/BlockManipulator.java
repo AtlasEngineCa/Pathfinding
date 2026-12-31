@@ -1,10 +1,10 @@
 package ca.atlasengine.pathfinding.internal.movement;
 
 import ca.atlasengine.pathfinding.internal.LoadedBlocks;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.ReachedCells;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
-import ca.atlasengine.pathfinding.terrain.ReachedCells;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
@@ -35,7 +35,7 @@ public final class BlockManipulator {
     private ReachedCells previous;
 
     public <W extends Block.Getter & Block.Setter> void openAt(
-            W world, MobTraversalProfile profile, Point waypoint, BoundingBox box) {
+            W world, NavigationProfile profile, Point waypoint, BoundingBox box) {
         BlockManipulationCapabilities manipulation = profile.blockManipulation();
         if (world == null || !manipulation.enabled() || !profile.canPassDoors()) return;
         ReachedCells reached = ReachedCells.at(waypoint, box);
@@ -54,7 +54,7 @@ public final class BlockManipulator {
      * remembers them.
      */
     public static <W extends Block.Getter & Block.Setter> void openLanding(
-            W world, MobTraversalProfile profile, Point waypoint, BoundingBox box) {
+            W world, NavigationProfile profile, Point waypoint, BoundingBox box) {
         if (world != null && profile.canPassDoors() && profile.blockManipulation().enabled()) {
             open(world, profile.blockManipulation(), ReachedCells.at(waypoint, box), null);
         }
@@ -88,7 +88,7 @@ public final class BlockManipulator {
     }
 
     public <W extends Block.Getter & Block.Setter> void closeBehind(
-            W world, MobTraversalProfile profile, Point position) {
+            W world, NavigationProfile profile, Point position) {
         if (opened.isEmpty() || world == null) return;
         BlockManipulationCapabilities manipulation = profile.blockManipulation();
         if (!manipulation.closesBehind()) {

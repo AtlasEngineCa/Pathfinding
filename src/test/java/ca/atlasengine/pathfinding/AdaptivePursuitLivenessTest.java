@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPursuit;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Pos;
@@ -109,13 +108,13 @@ class AdaptivePursuitLivenessTest {
         target.setInstance(instance, orbit(0)).join();
         for (int settle = 0; settle < 3; settle++) env.tick();
 
-        NavigationSystem system = NavigationSystem.builder()
+        NavigationSystem system = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(4).queueCapacity(64)
-                .movementPerTick(MOB_PER_TICK).build();
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(MOB_PER_TICK).build()).build());
         try {
             SharedMeshPursuit navigation =
-                    system.sharedMesh().pursue(actor, target, 1, 0);
-            long submitted = system.metricsSnapshot().searches().submitted();
+                    new SharedMeshPursuit(system, actor, target, 1, 0, MoveOptions.DEFAULT);
+            long submitted = system.metrics().searches().submitted();
             long lastSubmitTick = 0;
             int ticksWithRoute = 0;
             int routesApplied = 0;
@@ -125,11 +124,11 @@ class AdaptivePursuitLivenessTest {
             for (int tick = 1; tick <= TICKS; tick++) {
                 target.teleport(orbit(tick));
                 if (tick - lastSubmitTick >= latencyTicks
-                        && system.metricsSnapshot().searches().inFlight() > 0) {
+                        && system.metrics().searches().inFlight() > 0) {
                     gate.land(system);
                 }
                 navigation.tick(1, tick);
-                long now = system.metricsSnapshot().searches().submitted();
+                long now = system.metrics().searches().submitted();
                 if (now != submitted) {
                     submitted = now;
                     lastSubmitTick = tick;
@@ -147,7 +146,7 @@ class AdaptivePursuitLivenessTest {
                 previous = position;
             }
             navigation.close();
-            NavigationMetricsSnapshot end = system.metricsSnapshot();
+            NavigationMetricsSnapshot end = system.metrics();
             return new Pursuit(latencyTicks, ticksWithRoute, routesApplied,
                     travelled, end.searches().submitted(),
                     end.searches().completed(), end.stalePlans());

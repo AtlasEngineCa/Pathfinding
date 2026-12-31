@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
@@ -63,8 +62,7 @@ class NavigatorEdgeCaseE2ETest {
             TrackedCreature spider = spawn(
                     instance, EntityType.SPIDER, new Pos(0.5, 40, 1.8));
             EntityNavigationController controller = controller(spider, service);
-            NavigationProfile profile = BuiltinNavigationProfiles
-                    .forEntityType(EntityType.SPIDER);
+            NavigationProfile profile = NavigationProfile.of(EntityType.SPIDER);
             Pos goal = new Pos(6.5, 40, -1.2);
             followReplay(service, instance, spider, controller, profile, goal, 24);
 
@@ -151,7 +149,7 @@ class NavigatorEdgeCaseE2ETest {
         TrackedCreature spider = spawn(
                 instance, type, new Pos(0.5, 40, startZ));
         EntityNavigationController controller = controller(spider, service);
-        NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(type);
+        NavigationProfile profile = NavigationProfile.of(type);
         Pos goal = new Pos(4.5, 47, startZ + 0.4);
         followReplay(service, instance, spider, controller, profile, goal, 24);
 

@@ -1,9 +1,9 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -23,13 +23,13 @@ class MobProfileRoutingTest {
     /** A fire cell is forbidden to an animal and merely expensive to a warden. */
     @Test
     void animalAvoidsFireWhileWardenMayCrossIt() {
-        assertEquals(-1, MobTraversalProfile.ANIMAL.malus(TerrainType.FIRE));
-        assertTrue(MobTraversalProfile.WARDEN.malus(TerrainType.FIRE) >= 0);
+        assertEquals(-1, BuiltinMobProfiles.ANIMAL.terrainCost(TerrainType.FIRE));
+        assertTrue(BuiltinMobProfiles.WARDEN.terrainCost(TerrainType.FIRE) >= 0);
 
         PathResult animal = lane(lane().set(2, 1, 0, Block.FIRE),
-                MobTraversalProfile.ANIMAL);
+                BuiltinMobProfiles.ANIMAL);
         PathResult warden = lane(lane().set(2, 1, 0, Block.FIRE),
-                MobTraversalProfile.WARDEN);
+                BuiltinMobProfiles.WARDEN);
 
         assertTrue(animal.found(), animal::toString);
         assertTrue(animal.nodes().stream().noneMatch(node ->
@@ -48,13 +48,13 @@ class MobProfileRoutingTest {
      */
     @Test
     void foxAcceptsDamagingCactusWhileDefaultRoutesAround() {
-        assertEquals(-1, MobTraversalProfile.DEFAULT.malus(TerrainType.DAMAGING));
-        assertTrue(MobTraversalProfile.FOX.malus(TerrainType.DAMAGING) >= 0);
+        assertEquals(-1, NavigationProfile.DEFAULT.terrainCost(TerrainType.DAMAGING));
+        assertTrue(BuiltinMobProfiles.FOX.terrainCost(TerrainType.DAMAGING) >= 0);
 
         PathResult normal = lane(lane().set(2, 1, 0, Block.CACTUS),
-                MobTraversalProfile.DEFAULT);
+                NavigationProfile.DEFAULT);
         PathResult fox = lane(lane().set(2, 1, 0, Block.CACTUS),
-                MobTraversalProfile.FOX);
+                BuiltinMobProfiles.FOX);
 
         assertTrue(normal.found(), normal::toString);
         assertTrue(normal.nodes().stream().noneMatch(node ->
@@ -77,9 +77,9 @@ class MobProfileRoutingTest {
      */
     @Test
     void waterMalusChangesRouteByEntityProfile() {
-        PathResult normal = lane(floodedLane(), MobTraversalProfile.DEFAULT);
-        PathResult fish = lane(floodedLane(), MobTraversalProfile.WATER_ANIMAL);
-        PathResult enderman = lane(floodedLane(), MobTraversalProfile.ENDERMAN);
+        PathResult normal = lane(floodedLane(), NavigationProfile.DEFAULT);
+        PathResult fish = lane(floodedLane(), BuiltinMobProfiles.WATER_ANIMAL);
+        PathResult enderman = lane(floodedLane(), BuiltinMobProfiles.ENDERMAN);
 
         assertTrue(normal.found(), normal::toString);
         assertTrue(normal.nodes().stream().anyMatch(node -> node.graphZ() != 0),
@@ -105,15 +105,15 @@ class MobProfileRoutingTest {
      */
     @Test
     void forbiddenWaterBlocksEntryFromDryLandButNotFromInsideIt() {
-        assertEquals(-1, MobTraversalProfile.ENDERMAN.malus(TerrainType.WATER));
-        assertTrue(MobTraversalProfile.ENDERMAN.canFloat());
+        assertEquals(-1, BuiltinMobProfiles.ENDERMAN.terrainCost(TerrainType.WATER));
+        assertTrue(BuiltinMobProfiles.ENDERMAN.canFloat());
 
         PathResult fromDryLand = GroundSearches.find(floodedLane(), new Pos(0.5, 1, 0.5),
-                new Pos(5.5, 1, 0.5), MOB, MobTraversalProfile.ENDERMAN, 20, 8,
-                GroundCapabilities.STANDARD, SearchControl.NONE);
+                new Pos(5.5, 1, 0.5), MOB, BuiltinMobProfiles.ENDERMAN, 20, 8,
+                NavigationProfile.DEFAULT, SearchControl.NONE);
         PathResult fromInsideWater = GroundSearches.find(floodedLane(), new Pos(1.5, 1, 0.5),
-                new Pos(5.5, 1, 0.5), MOB, MobTraversalProfile.ENDERMAN, 20, 8,
-                GroundCapabilities.STANDARD, SearchControl.NONE);
+                new Pos(5.5, 1, 0.5), MOB, BuiltinMobProfiles.ENDERMAN, 20, 8,
+                NavigationProfile.DEFAULT, SearchControl.NONE);
 
         assertTrue(fromDryLand.found(), fromDryLand::toString);
         assertTrue(fromDryLand.nodes().stream().noneMatch(node ->
@@ -133,9 +133,9 @@ class MobProfileRoutingTest {
                         + fromInsideWater.nodes());
     }
 
-    private PathResult lane(TestWorld world, MobTraversalProfile profile) {
+    private PathResult lane(TestWorld world, NavigationProfile profile) {
         return GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(5.5, 1, 0.5), MOB, profile,
-                20, 8, GroundCapabilities.STANDARD, SearchControl.NONE);
+                20, 8, NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     private static TestWorld lane() {

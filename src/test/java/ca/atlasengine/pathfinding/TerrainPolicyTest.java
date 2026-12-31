@@ -1,8 +1,8 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainCosts;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -10,10 +10,6 @@ import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BuiltinMobProfiles;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
-import ca.atlasengine.pathfinding.terrain.TerrainCosts;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -55,13 +51,13 @@ class TerrainPolicyTest {
     /** A profile override must win over the baseline for that category only. */
     @Test
     void profileOverridesLayerOverBaseline() {
-        MobTraversalProfile lavaWalker = MobTraversalProfile.builder("test")
-                .malus(TerrainType.LAVA, 0)
+        NavigationProfile lavaWalker = NavigationProfile.builder()
+                .terrainCost(TerrainType.LAVA, 0)
                 .build();
 
-        assertEquals(0, lavaWalker.malus(TerrainType.LAVA));
+        assertEquals(0, lavaWalker.terrainCost(TerrainType.LAVA));
         assertEquals(TerrainCosts.baseline(TerrainType.WATER),
-                lavaWalker.malus(TerrainType.WATER));
+                lavaWalker.terrainCost(TerrainType.WATER));
     }
 
     /**
@@ -112,62 +108,61 @@ class TerrainPolicyTest {
         // A rail has a terrain type of its own and no shape to stand on.
         assertEquals(TerrainType.OPEN,
                 TerrainClassifier.classify(rail, new Pos(0.5, 1, 0.5), MOB,
-                        MobTraversalProfile.DEFAULT));
+                        NavigationProfile.DEFAULT));
         assertEquals(TerrainType.WALKABLE,
                 TerrainClassifier.classify(fence, new Pos(0.5, 1, 0.5), MOB,
-                        MobTraversalProfile.DEFAULT));
+                        NavigationProfile.DEFAULT));
         // A stalk in the corner of its cell is solid and still not under a body centred there.
         assertEquals(TerrainType.OPEN,
                 TerrainClassifier.classify(bamboo, new Pos(0.5, 1, 0.5), MOB,
-                        MobTraversalProfile.DEFAULT));
+                        NavigationProfile.DEFAULT));
     }
 
     @Test
     void entityTypeRegistrySelectsSpecialProfiles() {
-        assertSame(MobTraversalProfile.STRIDER,
+        assertSame(BuiltinMobProfiles.STRIDER,
                 BuiltinMobProfiles.forEntityType(EntityType.STRIDER));
-        assertSame(MobTraversalProfile.ENDERMAN,
+        assertSame(BuiltinMobProfiles.ENDERMAN,
                 BuiltinMobProfiles.forEntityType(EntityType.ENDERMAN));
-        assertSame(MobTraversalProfile.VILLAGER,
+        assertSame(BuiltinMobProfiles.VILLAGER,
                 BuiltinMobProfiles.forEntityType(EntityType.VILLAGER));
-        assertSame(MobTraversalProfile.FOX, BuiltinMobProfiles.forEntityType(EntityType.FOX));
-        assertSame(MobTraversalProfile.WATER_ANIMAL,
+        assertSame(BuiltinMobProfiles.FOX, BuiltinMobProfiles.forEntityType(EntityType.FOX));
+        assertSame(BuiltinMobProfiles.WATER_ANIMAL,
                 BuiltinMobProfiles.forEntityType(EntityType.COD));
-        assertSame(MobTraversalProfile.BEE, BuiltinMobProfiles.forEntityType(EntityType.BEE));
-        assertSame(MobTraversalProfile.SNIFFER,
+        assertSame(BuiltinMobProfiles.BEE, BuiltinMobProfiles.forEntityType(EntityType.BEE));
+        assertSame(BuiltinMobProfiles.SNIFFER,
                 BuiltinMobProfiles.forEntityType(EntityType.SNIFFER));
-        assertSame(MobTraversalProfile.CAMEL, BuiltinMobProfiles.forEntityType(EntityType.CAMEL));
-        assertSame(MobTraversalProfile.BREEZE, BuiltinMobProfiles.forEntityType(EntityType.BREEZE));
-        assertSame(MobTraversalProfile.COPPER_GOLEM,
+        assertSame(BuiltinMobProfiles.CAMEL, BuiltinMobProfiles.forEntityType(EntityType.CAMEL));
+        assertSame(BuiltinMobProfiles.BREEZE, BuiltinMobProfiles.forEntityType(EntityType.BREEZE));
+        assertSame(BuiltinMobProfiles.COPPER_GOLEM,
                 BuiltinMobProfiles.forEntityType(EntityType.COPPER_GOLEM));
     }
 
     @Test
     void specializedMobCostsMatchExpectedProfiles() {
-        assertEquals(-1, MobTraversalProfile.BEE.malus(TerrainType.WATER));
-        assertEquals(16, MobTraversalProfile.BEE.malus(TerrainType.WATER_BORDER));
-        assertEquals(-1, MobTraversalProfile.PARROT.malus(TerrainType.COCOA));
-        assertEquals(-1, MobTraversalProfile.SNIFFER.malus(TerrainType.DAMAGE_CAUTIOUS));
-        assertEquals(-1, MobTraversalProfile.GOAT.malus(TerrainType.POWDER_SNOW));
-        assertTrue(MobTraversalProfile.CAMEL.canWalkOverFences());
-        assertEquals(0, MobTraversalProfile.RAVAGER.malus(TerrainType.LEAVES));
-        assertEquals(8, MobTraversalProfile.WITHER_SKELETON.malus(TerrainType.LAVA));
-        assertEquals(-1, MobTraversalProfile.BREEZE.malus(TerrainType.FIRE));
-        assertTrue(MobTraversalProfile.COPPER_GOLEM.canOpenDoors());
-        assertEquals(-1, MobTraversalProfile.TURTLE.malus(TerrainType.DOOR_OPEN));
+        assertEquals(-1, BuiltinMobProfiles.BEE.terrainCost(TerrainType.WATER));
+        assertEquals(16, BuiltinMobProfiles.BEE.terrainCost(TerrainType.WATER_BORDER));
+        assertEquals(-1, BuiltinMobProfiles.PARROT.terrainCost(TerrainType.COCOA));
+        assertEquals(-1, BuiltinMobProfiles.SNIFFER.terrainCost(TerrainType.DAMAGE_CAUTIOUS));
+        assertEquals(-1, BuiltinMobProfiles.GOAT.terrainCost(TerrainType.POWDER_SNOW));
+        assertTrue(BuiltinMobProfiles.CAMEL.canWalkOverFences());
+        assertEquals(0, BuiltinMobProfiles.RAVAGER.terrainCost(TerrainType.LEAVES));
+        assertEquals(8, BuiltinMobProfiles.WITHER_SKELETON.terrainCost(TerrainType.LAVA));
+        assertEquals(-1, BuiltinMobProfiles.BREEZE.terrainCost(TerrainType.FIRE));
+        assertTrue(BuiltinMobProfiles.COPPER_GOLEM.canOpenDoors());
+        assertEquals(-1, BuiltinMobProfiles.TURTLE.terrainCost(TerrainType.DOOR_OPEN));
     }
 
     @Test
     void customProfileOverridesAreImmutableAndModular() {
-        MobTraversalProfile custom = MobTraversalProfile.builder("fireproof_cow")
-                .from(MobTraversalProfile.ANIMAL)
-                .malus(TerrainType.FIRE, 0)
-                .malus(TerrainType.FIRE_IN_NEIGHBOR, 0)
+        NavigationProfile custom = BuiltinMobProfiles.ANIMAL.toBuilder()
+                .terrainCost(TerrainType.FIRE, 0)
+                .terrainCost(TerrainType.FIRE_IN_NEIGHBOR, 0)
                 .build();
-        assertEquals(0, custom.malus(TerrainType.FIRE));
-        assertEquals(-1, MobTraversalProfile.ANIMAL.malus(TerrainType.FIRE));
+        assertEquals(0, custom.terrainCost(TerrainType.FIRE));
+        assertEquals(-1, BuiltinMobProfiles.ANIMAL.terrainCost(TerrainType.FIRE));
         assertThrows(UnsupportedOperationException.class,
-                () -> custom.overrides().put(TerrainType.LAVA, 0.0));
+                () -> custom.terrainCosts().put(TerrainType.LAVA, 0.0));
     }
 
     @Test
@@ -183,20 +178,18 @@ class TerrainPolicyTest {
 
         PathResult camel = pathfinder.findPath(NavigationRequest.builder(
                         world, new Pos(0.5, 1, 0.5), new Pos(5.5, 1, 0.5), box,
-                        BuiltinNavigationProfiles.forEntityType(
+                        NavigationProfile.of(
                                 EntityType.CAMEL))
                 .maxPathLength(20)
                 .maxVisitedMultiplier(8)
                 .build(), SearchControl.NONE);
         PathResult cow = pathfinder.findPath(NavigationRequest.builder(
                         world, new Pos(0.5, 1, 0.5), new Pos(5.5, 1, 0.5), box,
-                        BuiltinNavigationProfiles.forEntityType(EntityType.COW))
+                        NavigationProfile.of(EntityType.COW))
                 .maxPathLength(20)
                 .maxVisitedMultiplier(8)
                 .build(), SearchControl.NONE);
-        NavigationProfile tallButForbidden = NavigationProfile.builder(NavigationMode.GROUND,
-                MobTraversalProfile.DEFAULT,
-                GroundCapabilities.builder().maxStepHeight(1.5).build()).build();
+        NavigationProfile tallButForbidden = NavigationProfile.builder().maxStepHeight(1.5).build();
         PathResult noFenceCapability = pathfinder.findPath(
                 NavigationRequest.builder(
                                 world, new Pos(0.5, 1, 0.5),
@@ -221,15 +214,14 @@ class TerrainPolicyTest {
             world.column(x, 1, 1, 4, Block.STONE);
         }
         world.set(2, 1, 0, Block.OAK_FENCE);
-        GroundCapabilities jumping = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile jumping = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(4)
                         .maxRise(1)
                         .maxDrop(2)
                         .apexClearance(1)
-                        .build());
-        NavigationProfile profile = NavigationProfile.builder(NavigationMode.GROUND,
-                MobTraversalProfile.DEFAULT, jumping).build();
+                        .build()).build();
+        NavigationProfile profile = jumping.toBuilder().build();
 
         PathResult result = new EntityPathfinder().findPath(
                 NavigationRequest.builder(world,
@@ -255,7 +247,7 @@ class TerrainPolicyTest {
         BoundingBox nonSquare = new BoundingBox(1.8, 1.8, 0.2);
 
         TerrainType type = TerrainClassifier.classifyAnchored(
-                world, 0, 1, 0, nonSquare, MobTraversalProfile.DEFAULT);
+                world, 0, 1, 0, nonSquare, NavigationProfile.DEFAULT);
 
         assertEquals(TerrainType.WALKABLE, type,
                 "a custom shallow Z footprint must not include the adjacent "
@@ -264,10 +256,8 @@ class TerrainPolicyTest {
 
     @Test
     void wardenUsesHorizontalOnlyMovementEdgeCost() {
-        assertTrue(BuiltinNavigationProfiles.forEntityType(EntityType.WARDEN)
-                .groundCapabilities().horizontalEdgeCost());
-        assertFalse(BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE)
-                .groundCapabilities().horizontalEdgeCost());
+        assertTrue(NavigationProfile.of(EntityType.WARDEN).horizontalEdgeCost());
+        assertFalse(NavigationProfile.of(EntityType.ZOMBIE).horizontalEdgeCost());
     }
 
     @Test
@@ -276,9 +266,9 @@ class TerrainPolicyTest {
                 .floor(-2, 4, -2, 4, 0, Block.STONE)
                 .set(0, 1, 0, Block.WATER);
         BoundingBox wide = new BoundingBox(1.01, 0.5, 1.01);
-        MobTraversalProfile profile = MobTraversalProfile.builder("shoreline")
-                .malus(TerrainType.WATER, 0)
-                .malus(TerrainType.WATER_BORDER, 4)
+        NavigationProfile profile = NavigationProfile.builder()
+                .terrainCost(TerrainType.WATER, 0)
+                .terrainCost(TerrainType.WATER_BORDER, 4)
                 .build();
 
         TerrainType type = TerrainClassifier.classifyAnchoredAmphibious(

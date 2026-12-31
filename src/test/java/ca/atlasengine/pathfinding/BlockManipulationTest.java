@@ -1,16 +1,15 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.OpenedBlocks;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Vec;
@@ -68,31 +67,30 @@ class BlockManipulationTest {
     @Test
     void builtinProfilesKeepTheirExistingDoorSemantics() {
         assertEquals(BlockManipulationCapabilities.DISABLED,
-                MobTraversalProfile.DEFAULT.blockManipulation());
+                NavigationProfile.DEFAULT.blockManipulation());
         assertEquals(BlockManipulationCapabilities.STANDARD,
-                MobTraversalProfile.VILLAGER.blockManipulation());
+                BuiltinMobProfiles.VILLAGER.blockManipulation());
         assertEquals(BlockManipulationCapabilities.STANDARD,
-                MobTraversalProfile.PIGLIN.blockManipulation());
+                BuiltinMobProfiles.PIGLIN.blockManipulation());
         assertEquals(BlockManipulationCapabilities.STANDARD,
-                MobTraversalProfile.COPPER_GOLEM.blockManipulation());
-        assertFalse(MobTraversalProfile.VILLAGER.blockManipulation()
+                BuiltinMobProfiles.COPPER_GOLEM.blockManipulation());
+        assertFalse(BuiltinMobProfiles.VILLAGER.blockManipulation()
                 .closesBehind());
     }
 
     @Test
     void doorFlagAndFamilySetComposeAndSurviveInheritance() {
-        MobTraversalProfile flagLast = MobTraversalProfile.builder("flag_last")
+        NavigationProfile flagLast = NavigationProfile.builder()
                 .blockManipulation(BlockManipulationCapabilities
                         .of(OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR, OpenableBlockFamily.FENCE_GATE).closingBehind())
                 .canOpenDoors(false)
                 .build();
-        MobTraversalProfile flagFirst = MobTraversalProfile.builder("flag_first")
+        NavigationProfile flagFirst = NavigationProfile.builder()
                 .canOpenDoors(true)
                 .blockManipulation(BlockManipulationCapabilities.of(
                         OpenableBlockFamily.TRAPDOOR))
                 .build();
-        MobTraversalProfile inherited = MobTraversalProfile.builder("inherited")
-                .from(flagLast).build();
+        NavigationProfile inherited = flagLast.toBuilder().build();
 
         assertFalse(flagLast.canOpenDoors());
         assertTrue(flagLast.blockManipulation().manipulates(
@@ -104,13 +102,13 @@ class BlockManipulationTest {
         assertEquals(flagLast.blockManipulation(),
                 inherited.blockManipulation());
         assertEquals(BlockManipulationCapabilities.STANDARD,
-                MobTraversalProfile.builder("doors").canOpenDoors(true)
+                NavigationProfile.builder().canOpenDoors(true)
                         .build().blockManipulation());
     }
 
     @Test
     void requestModifierGrantsManipulationWithoutMutatingTheSharedProfile() {
-        NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile base = NavigationProfile.of(
                 EntityType.ZOMBIE);
         NavigationModifiers modifier = NavigationModifiers.builder()
                 .blockManipulation(BlockManipulationCapabilities.of(
@@ -121,14 +119,14 @@ class BlockManipulationTest {
 
         NavigationProfile scoped = modifier.applyTo(base);
 
-        assertTrue(scoped.mobProfile().blockManipulation().manipulates(
+        assertTrue(scoped.blockManipulation().manipulates(
                 OpenableBlockFamily.FENCE_GATE));
-        assertTrue(scoped.mobProfile().blockManipulation().closesBehind());
-        assertTrue(scoped.mobProfile().canOpenDoors());
+        assertTrue(scoped.blockManipulation().closesBehind());
+        assertTrue(scoped.canOpenDoors());
         assertEquals(BlockManipulationCapabilities.DISABLED,
-                base.mobProfile().blockManipulation());
+                base.blockManipulation());
         assertEquals(BlockManipulationCapabilities.DISABLED,
-                MobTraversalProfile.DEFAULT.blockManipulation());
+                NavigationProfile.DEFAULT.blockManipulation());
         assertSame(base, NavigationModifiers.NONE.applyTo(base));
     }
 
@@ -141,9 +139,8 @@ class BlockManipulationTest {
                 .set(3, 0, 0, Block.STONE).set(3, 1, 0, Block.OAK_FENCE)
                 .set(4, 0, 0, Block.STONE).set(4, 1, 0, Block.IRON_TRAPDOOR);
 
-        MobTraversalProfile plain = MobTraversalProfile.DEFAULT;
-        MobTraversalProfile manipulating = MobTraversalProfile
-                .builder("manipulating")
+        NavigationProfile plain = NavigationProfile.DEFAULT;
+        NavigationProfile manipulating = NavigationProfile.builder()
                 .blockManipulation(BlockManipulationCapabilities.of(
                         OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR, OpenableBlockFamily.FENCE_GATE))
                 .build();
@@ -170,12 +167,10 @@ class BlockManipulationTest {
                 .floor(-1, 3, 0, 0, 0, Block.STONE)
                 .set(1, 1, 0, CROSSABLE_TRAPDOOR)
                 .set(2, 1, 0, CLOSED_GATE);
-        MobTraversalProfile plain = MobTraversalProfile.builder("plain")
-                .malus(TerrainType.TRAPDOOR, -1)
+        NavigationProfile plain = NavigationProfile.builder()
+                .terrainCost(TerrainType.TRAPDOOR, -1)
                 .build();
-        MobTraversalProfile manipulating = MobTraversalProfile
-                .builder("manipulating")
-                .from(plain)
+        NavigationProfile manipulating = plain.toBuilder()
                 .blockManipulation(BlockManipulationCapabilities.of(
                         OpenableBlockFamily.TRAPDOOR,
                         OpenableBlockFamily.FENCE_GATE))
@@ -197,11 +192,11 @@ class BlockManipulationTest {
                 .set(4, 1, 0, Block.IRON_DOOR.withProperty("open", "false"));
 
         Block.Getter doorsOnly =
-                MobTraversalProfile.VILLAGER.collisionView(world);
-        Block.Getter everything = MobTraversalProfile.builder("everything")
+                OpenedBlocks.forClearance(BuiltinMobProfiles.VILLAGER, world);
+        Block.Getter everything = OpenedBlocks.forClearance(NavigationProfile.builder()
                 .blockManipulation(BlockManipulationCapabilities.of(
                         OpenableBlockFamily.DOOR, OpenableBlockFamily.TRAPDOOR, OpenableBlockFamily.FENCE_GATE))
-                .build().collisionView(world);
+                .build(), world);
 
         assertTrue(block(doorsOnly, 0).air());
         assertFalse(block(doorsOnly, 1).air());
@@ -212,11 +207,10 @@ class BlockManipulationTest {
         assertFalse(block(everything, 3).air(),
                 "an already open door keeps its own collision shape");
         assertFalse(block(everything, 4).air());
-        assertSame(world, MobTraversalProfile.DEFAULT.collisionView(world));
-        assertSame(world, MobTraversalProfile.builder("shut")
-                .from(MobTraversalProfile.VILLAGER)
+        assertSame(world, OpenedBlocks.forClearance(NavigationProfile.DEFAULT, world));
+        assertSame(world, OpenedBlocks.forClearance(BuiltinMobProfiles.VILLAGER.toBuilder()
                 .canPassDoors(false)
-                .build().collisionView(world));
+                .build(), world));
     }
 
     @Test
@@ -243,13 +237,13 @@ class BlockManipulationTest {
     }
 
     private static PathResult cross(TestWorld world,
-                                    MobTraversalProfile profile) {
+                                    NavigationProfile profile) {
         return GroundSearches.find(world, new Vec(-0.5, 1, 0.5), new Vec(3.5, 1, 0.5), CELL,
-                profile, 16, 4, GroundCapabilities.STANDARD, SearchControl.NONE);
+                profile, 16, 4, NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     private TerrainType classify(TestWorld world, int x,
-                                 MobTraversalProfile profile) {
+                                 NavigationProfile profile) {
         return TerrainClassifier.classifyAnchored(world, x, 1, 0, CELL, profile);
     }
 

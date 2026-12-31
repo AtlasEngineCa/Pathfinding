@@ -35,12 +35,12 @@ public final class PlatformJumpMovementExecutor implements MovementExecutor {
         if (!context.platformJumpStarted()) {
             if (!(entity.isOnGround() || context.hasSupportBelow())) return;
             if (!convergedOnTakeoff(context, position, velocity)) return;
-            PlatformJumpCapabilities jump = context.profile().groundCapabilities().platformJump();
+            PlatformJumpCapabilities jump = context.profile().platformJump();
             // The search cleared the landing footprint in its opened states,
             // so opening it is the first act of the jump rather than
             // something that happens on arrival. Every other cell of the arc
             // is swept exactly as it stands, on both sides.
-            BlockManipulator.openLanding(entity.getInstance(), context.profile().mobProfile(),
+            BlockManipulator.openLanding(entity.getInstance(), context.profile(),
                     destination, entity.getBoundingBox());
             if (!liveJumpArcClear(entity, position, destination, jump)) {
                 refuse(context, velocity);

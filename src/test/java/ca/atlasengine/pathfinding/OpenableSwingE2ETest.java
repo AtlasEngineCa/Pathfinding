@@ -126,11 +126,10 @@ class OpenableSwingE2ETest {
         EntityNavigationController controller =
                 TestWorlds.builtinController(mob, service, 0.18);
         mob.controller = controller;
-        controller.moveTo(new Pos(4.5, SURFACE, 0.5),
-                NavigationModifiers.builder()
+        controller.moveTo(new Pos(4.5, SURFACE, 0.5), MoveOptions.of(NavigationModifiers.builder()
                         .blockManipulation(
                                 BlockManipulationCapabilities.of(family))
-                        .build());
+                        .build()));
         assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
             for (int tick = 0; tick < 400; tick++) {
                 env.tick();

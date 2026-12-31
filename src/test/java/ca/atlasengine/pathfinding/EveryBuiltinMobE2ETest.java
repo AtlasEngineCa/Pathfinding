@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -71,12 +70,12 @@ class EveryBuiltinMobE2ETest {
     private static void assertCompletes(
             Env env, Instance instance, AsyncEntityPathfindingService service,
             EntityType type) {
-        NavigationProfile profile = BuiltinNavigationProfiles.forEntityType(type);
+        NavigationProfile profile = NavigationProfile.of(type);
         if (SPATIAL_OVERRIDE_TYPES.contains(type)) {
             // These entities use custom flight behavior rather than installing
             // an ordinary path navigator. Exercise the library's meaningful
             // spatial implementation instead of pretending they walk.
-            profile = profile.withNavigationType(NavigationMode.FLYING);
+            profile = profile.toBuilder().mode(NavigationMode.FLYING).build();
         }
         NavigationMode mode = profile.mode();
         Pos start = startFor(type, mode);

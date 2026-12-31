@@ -5,12 +5,12 @@ import ca.atlasengine.pathfinding.event.NavigationCompletedEvent;
 import ca.atlasengine.pathfinding.event.NavigationEvent;
 import ca.atlasengine.pathfinding.event.PathComputedEvent;
 import ca.atlasengine.pathfinding.event.RouteReplanEvent;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.result.PathStop;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
-import net.minestom.server.coordinate.Vec;
 import net.minestom.server.coordinate.Pos;
+import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.event.EventNode;
@@ -46,7 +46,7 @@ class NavigationEventTest {
         try (var navigation = NavigationSystem.create()) {
             var cancelled = new ArrayList<NavigationCancelledEvent>();
             navigation.eventNode().addListener(NavigationCancelledEvent.class, cancelled::add);
-            var controller = navigation.controller(mob);
+            var controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(12.5, 40, 0.5));
             controller.stop();
             controller.stop();
@@ -71,14 +71,14 @@ class NavigationEventTest {
         Instance instance = TestWorlds.loadedFlat(env, 1);
         EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
         for (int y = 40; y < 44; y++) instance.setBlock(4, y, 0, Block.STONE);
-        var profile = BuiltinNavigationProfiles.forEntity(mob).withPathToTargetsBelowSurface(true);
+        var profile = NavigationProfile.of(mob).toBuilder().pathToTargetsBelowSurface(true).build();
         Pos target = new Pos(4.5, 40, 0.5);
         try (var navigation = NavigationSystem.create()) {
             var request = NavigationRequest.builder(instance, mob.getPosition(), target,
                     mob.getBoundingBox(), profile).build();
             NavigationPlan exact = navigation.plan(request).join();
             assertEquals(PathStatus.PARTIAL, exact.status());
-            var controller = navigation.controllerBuilder(mob).profile(profile).reachRange(1).build();
+            var controller = navigation.controller(mob, ControllerConfig.builder().autoTick(false).profile(profile).reachRange(1).build());
             controller.follow(exact);
             assertEquals(exact.stop(), controller.routeStop());
             controller.stop();
@@ -102,8 +102,8 @@ class NavigationEventTest {
 
         List<NavigationEvent> seen = new CopyOnWriteArrayList<>();
         List<Thread> threads = new CopyOnWriteArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             EventNode<NavigationEvent> node = navigation.eventNode();
             assertNotNull(node, "a system must expose an event node");
             node.addListener(PathComputedEvent.class, e -> {
@@ -113,7 +113,7 @@ class NavigationEventTest {
             node.addListener(NavigationCompletedEvent.class, seen::add);
             node.addListener(RouteReplanEvent.class, seen::add);
 
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(3.5, 40, 0.5));
 
             Thread ticking = Thread.currentThread();
@@ -152,11 +152,11 @@ class NavigationEventTest {
         env.tick();
 
         List<NavigationEvent> arrivals = new CopyOnWriteArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.eventNode()
                     .addListener(NavigationCompletedEvent.class, arrivals::add);
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(3.5, 40, 0.5));
 
             TestWorlds.tickUntil(env, controller, () -> !arrivals.isEmpty(),
@@ -182,10 +182,10 @@ class NavigationEventTest {
                 new Pos(0.5, 40, 0.5));
         env.tick();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.watchBlockChanges(instance);
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(12.5, 40, 0.5));
 
             TestWorlds.awaitRoute(env, controller);
@@ -213,12 +213,12 @@ class NavigationEventTest {
         env.tick();
 
         List<RouteReplanEvent.Reason> reasons = new ArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.eventNode().addListener(RouteReplanEvent.class,
                     e -> reasons.add(e.reason()));
             navigation.watchBlockChanges(instance);
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(12.5, 40, 0.5));
 
             TestWorlds.awaitRoute(env, controller);
@@ -240,8 +240,8 @@ class NavigationEventTest {
     @Test
     void aClosedSystemStopsWatchingBlockChanges(Env env) {
         Instance instance = TestWorlds.loadedFlat(env, 1);
-        NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build();
+        NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build());
         navigation.watchBlockChanges(instance);
         instance.setBlock(6, 40, 0, Block.STONE);
         assertTrue(instance.eventNode().hasListener(InstanceBlockUpdateEvent.class),
@@ -260,10 +260,10 @@ class NavigationEventTest {
                 new Pos(0.5, 40, 0.5));
         env.tick();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             // eventNode() is never called, so no node exists to emit into.
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(3.5, 40, 0.5));
             TestWorlds.tickUntil(env, controller,
                     () -> controller.state() == NavigationState.COMPLETED,
@@ -284,10 +284,10 @@ class NavigationEventTest {
         env.tick();
 
         List<NavigationEvent> seen = new CopyOnWriteArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             // Controller created before anyone asked for the node.
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             navigation.eventNode()
                     .addListener(NavigationCompletedEvent.class, seen::add);
 
@@ -308,11 +308,11 @@ class NavigationEventTest {
         env.tick();
 
         List<NavigationEvent> cancellations = new CopyOnWriteArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.eventNode().addListener(
                     NavigationCancelledEvent.class, cancellations::add);
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(3.5, 40, 0.5));
             TestWorlds.tickUntil(env, controller,
                     () -> controller.state() == NavigationState.COMPLETED,
@@ -336,11 +336,11 @@ class NavigationEventTest {
         env.tick();
 
         List<NavigationEvent> cancellations = new CopyOnWriteArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.eventNode().addListener(
                     NavigationCancelledEvent.class, cancellations::add);
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(12.5, 40, 0.5));
             TestWorlds.awaitRoute(env, controller);
 

@@ -1,6 +1,6 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
@@ -40,7 +40,7 @@ class PartialChainRecoveryTest {
             ControlledCreature mob = spawn(instance, new Pos(0.5, 40, 0.5));
             EntityNavigationController controller =
                     TestWorlds.controller(mob, service,
-                            BuiltinNavigationProfiles.forEntityType(
+                            NavigationProfile.of(
                                     EntityType.ZOMBIE), 0.18);
             mob.controller = controller;
             controller.moveTo(new Pos(30.5, 40, 0.5));

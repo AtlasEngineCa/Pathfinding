@@ -1,14 +1,12 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinMobProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -32,28 +30,28 @@ class FloatingGroundNavigationTest {
     void profilesWithFloatingBehaviorRetainCapability() {
         // The broad animal family does not float. Only concrete
         // mobs which install FloatGoal do so.
-        assertTrue(!MobTraversalProfile.ANIMAL.canFloat());
-        assertTrue(MobTraversalProfile.FLOATING_ANIMAL.canFloat());
-        assertTrue(MobTraversalProfile.VILLAGER.canFloat());
-        assertTrue(MobTraversalProfile.ENDERMAN.canFloat());
-        assertTrue(MobTraversalProfile.FOX.canFloat());
-        assertTrue(MobTraversalProfile.BEE.canFloat());
-        assertTrue(MobTraversalProfile.PARROT.canFloat());
-        assertTrue(MobTraversalProfile.SNIFFER.canFloat());
-        assertTrue(MobTraversalProfile.GOAT.canFloat());
-        assertTrue(MobTraversalProfile.WOLF.canFloat());
-        assertTrue(MobTraversalProfile.CAMEL.canFloat());
-        assertTrue(MobTraversalProfile.CHICKEN.canFloat());
-        assertTrue(MobTraversalProfile.RAVAGER.canFloat());
-        assertTrue(MobTraversalProfile.WARDEN.canFloat());
-        assertTrue(MobTraversalProfile.CREAKING.canFloat());
+        assertTrue(!BuiltinMobProfiles.ANIMAL.canFloat());
+        assertTrue(BuiltinMobProfiles.FLOATING_ANIMAL.canFloat());
+        assertTrue(BuiltinMobProfiles.VILLAGER.canFloat());
+        assertTrue(BuiltinMobProfiles.ENDERMAN.canFloat());
+        assertTrue(BuiltinMobProfiles.FOX.canFloat());
+        assertTrue(BuiltinMobProfiles.BEE.canFloat());
+        assertTrue(BuiltinMobProfiles.PARROT.canFloat());
+        assertTrue(BuiltinMobProfiles.SNIFFER.canFloat());
+        assertTrue(BuiltinMobProfiles.GOAT.canFloat());
+        assertTrue(BuiltinMobProfiles.WOLF.canFloat());
+        assertTrue(BuiltinMobProfiles.CAMEL.canFloat());
+        assertTrue(BuiltinMobProfiles.CHICKEN.canFloat());
+        assertTrue(BuiltinMobProfiles.RAVAGER.canFloat());
+        assertTrue(BuiltinMobProfiles.WARDEN.canFloat());
+        assertTrue(BuiltinMobProfiles.CREAKING.canFloat());
     }
 
     @Test
     void floatingStartRisesToTopOfContiguousWaterColumn() {
         TestWorld world = pool(0, 4, 0, 2);
-        MobTraversalProfile floating = MobTraversalProfile.builder("floating")
-                .malus(TerrainType.WATER, 0)
+        NavigationProfile floating = NavigationProfile.builder()
+                .terrainCost(TerrainType.WATER, 0)
                 .canFloat(true)
                 .build();
 
@@ -75,13 +73,12 @@ class FloatingGroundNavigationTest {
                 .set(0, 1, 0, Block.OAK_SLAB
                         .withProperty("type", "bottom")
                         .withProperty("waterlogged", "true"));
-        MobTraversalProfile floating = MobTraversalProfile.builder("floating")
-                .malus(TerrainType.WATER, 0)
+        NavigationProfile floating = NavigationProfile.builder()
+                .terrainCost(TerrainType.WATER, 0)
                 .canFloat(true)
                 .build();
 
-        NavigationProfile profile = NavigationProfile.builder(NavigationMode.GROUND, floating,
-                GroundCapabilities.STANDARD).build();
+        NavigationProfile profile = floating.toBuilder().build();
         PathResult result = pathfinder.findPath(
                 NavigationRequest.builder(
                                 world, new Pos(0.5, 0.2, 0.5),
@@ -102,8 +99,8 @@ class FloatingGroundNavigationTest {
     @Test
     void nonFloatingWalkerCollapsesWaterCandidateToPoolBottom() {
         TestWorld world = pool(0, 4, 0, 2);
-        MobTraversalProfile sinking = MobTraversalProfile.builder("sinking")
-                .malus(TerrainType.WATER, 0)
+        NavigationProfile sinking = NavigationProfile.builder()
+                .terrainCost(TerrainType.WATER, 0)
                 .build();
 
         PathResult result = find(world, sinking,
@@ -114,10 +111,9 @@ class FloatingGroundNavigationTest {
                 "without floating support ground navigation descends through WATER");
     }
 
-    private PathResult find(TestWorld world, MobTraversalProfile profile,
+    private PathResult find(TestWorld world, NavigationProfile profile,
                             Pos start, Pos goal) {
-        NavigationProfile navigation = NavigationProfile.builder(NavigationMode.GROUND, profile,
-                GroundCapabilities.STANDARD).build();
+        NavigationProfile navigation = profile.toBuilder().build();
         return pathfinder.findPath(NavigationRequest.builder(
                                 world, start, goal, MOB, navigation)
                         .maxPathLength(32)

@@ -1,7 +1,9 @@
 package ca.atlasengine.pathfinding.examples;
 
+import ca.atlasengine.pathfinding.ControllerConfig;
+import ca.atlasengine.pathfinding.NavigationConfig;
 import ca.atlasengine.pathfinding.NavigationSystem;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshOptions;
+import ca.atlasengine.pathfinding.SharedMeshPolicy;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.minestom.server.Auth;
@@ -14,12 +16,11 @@ import net.minestom.server.event.player.PlayerSpawnEvent;
 import net.minestom.server.instance.InstanceContainer;
 import net.minestom.server.instance.LightingChunk;
 import net.minestom.server.instance.block.Block;
-import net.minestom.server.utils.time.TimeUnit;
 
 /**
- * A runnable server demonstrating every navigation capability from chat.
+ * A runnable server that shows each feature.
  *
- * <pre>{@code ../Minestom/gradlew runExamples}</pre>
+ * <pre>{@code ./gradlew runExamples}</pre>
  *
  * Join {@code localhost:25565} in offline mode and type {@code /nav}.
  */
@@ -40,25 +41,14 @@ public final class NavigationDemoServer {
                 .fillHeight(0, DemoWorld.GROUND, Block.STONE));
         DemoWorld.build(instance);
 
-        // One system per server. It owns the bounded worker pool every
-        // controller plans on, so it outlives every mob and is closed once,
-        // at shutdown. Shared-mesh planning is off by default; only /nav crowd
-        // reaches it, because every other entry point on this system plans one
-        // individual A* search per request.
-        NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(2)
-                .queueCapacity(128)
-                .movementPerTick(DemoSession.SPEED)
-                .sharedMesh(SharedMeshOptions.ENABLED)
-                .build();
+        // One system per server, closed at shutdown. The shared mesh is only
+        // here for /nav crowd; most servers leave it off.
+        NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .controllerDefaults(ControllerConfig.builder().movementPerTick(0.18).build())
+                .sharedMesh(SharedMeshPolicy.DEFAULT)
+                .build());
         navigation.watchBlockChanges(instance);
         DemoSessions sessions = new DemoSessions(navigation, instance);
-
-        // Idle region expiry and promotion hysteresis, once per world tick.
-        instance.scheduler()
-                .buildTask(new SharedMeshTick(navigation))
-                .repeat(1, TimeUnit.SERVER_TICK)
-                .schedule();
 
         GlobalEventHandler events = MinecraftServer.getGlobalEventHandler();
         events.addListener(AsyncPlayerConfigurationEvent.class, event -> {
@@ -80,20 +70,5 @@ public final class NavigationDemoServer {
                 .buildShutdownTask(navigation::close);
 
         server.start("0.0.0.0", PORT);
-    }
-
-    /** Counts world ticks for {@link NavigationSystem#tickAdaptiveNavigation}. */
-    private static final class SharedMeshTick implements Runnable {
-        private final NavigationSystem navigation;
-        private long tick;
-
-        private SharedMeshTick(NavigationSystem navigation) {
-            this.navigation = navigation;
-        }
-
-        @Override
-        public void run() {
-            navigation.sharedMesh().tick(++tick);
-        }
     }
 }

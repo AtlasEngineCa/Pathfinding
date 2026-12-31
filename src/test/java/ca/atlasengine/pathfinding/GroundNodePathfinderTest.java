@@ -2,9 +2,8 @@ package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -14,8 +13,6 @@ import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -42,19 +39,19 @@ class GroundNodePathfinderTest {
         TestWorld world = ladderTower(5);
         Pos start = new Pos(0.5, 1, 0.5);
         Pos top = new Pos(1.5, 5, 0.5);
-        GroundCapabilities climbing = GroundCapabilities.STANDARD
-                .withClimbables(ClimbableCapabilities.STANDARD);
-        GroundCapabilities climbingWithoutLongFalls =
-                GroundCapabilities.builder()
+        NavigationProfile climbing = NavigationProfile.DEFAULT
+                .toBuilder().climbables(ClimbableCapabilities.STANDARD).build();
+        NavigationProfile climbingWithoutLongFalls =
+                NavigationProfile.builder()
                         .maxFallDistance(1)
                         .climbables(ClimbableCapabilities.STANDARD)
                         .build();
 
         PathResult baselineGround = find(world, start, top, STANDARD, 16);
         PathResult ascent = GroundSearches.find(world, start, top, STANDARD,
-                MobTraversalProfile.DEFAULT, 16, 8, climbing, SearchControl.NONE);
+                NavigationProfile.DEFAULT, 16, 8, climbing, SearchControl.NONE);
         PathResult descent = GroundSearches.find(world, top, start, STANDARD,
-                MobTraversalProfile.DEFAULT, 16, 8, climbingWithoutLongFalls, SearchControl.NONE);
+                NavigationProfile.DEFAULT, 16, 8, climbingWithoutLongFalls, SearchControl.NONE);
 
         assertFalse(baselineGround.found(),
                 "ordinary baseline ground profiles must not invent ladder edges");
@@ -69,11 +66,11 @@ class GroundNodePathfinderTest {
     @Test
     void ladderRouteOffsetsBoundingBoxOutsideTheClimbFace() {
         TestWorld world = ladderTower(5);
-        GroundCapabilities climbing = GroundCapabilities.STANDARD
-                .withClimbables(ClimbableCapabilities.STANDARD);
+        NavigationProfile climbing = NavigationProfile.DEFAULT
+                .toBuilder().climbables(ClimbableCapabilities.STANDARD).build();
 
         PathResult result = GroundSearches.find(world, new Pos(-0.5, 1, 0.5), new Pos(1.5, 5, 0.5),
-                new BoundingBox(1.8, 1.8, 0.8), MobTraversalProfile.DEFAULT, 16, 8, climbing,
+                new BoundingBox(1.8, 1.8, 0.8), NavigationProfile.DEFAULT, 16, 8, climbing,
                 SearchControl.NONE);
 
         assertTrue(result.found(), result::toString);
@@ -90,8 +87,8 @@ class GroundNodePathfinderTest {
                 "weeping_vines", "weeping_vines_plant",
                 "twisting_vines", "twisting_vines_plant",
                 "cave_vines", "cave_vines_plant");
-        GroundCapabilities climbing = GroundCapabilities.STANDARD
-                .withClimbables(ClimbableCapabilities.STANDARD);
+        NavigationProfile climbing = NavigationProfile.DEFAULT
+                .toBuilder().climbables(ClimbableCapabilities.STANDARD).build();
 
         for (String id : ids) {
             Block source = assertDoesNotThrow(() -> Block.fromKey(id));
@@ -108,7 +105,7 @@ class GroundNodePathfinderTest {
             }
 
             PathResult result = GroundSearches.find(world, new Pos(0.5, 1, 0.5),
-                    new Pos(1.5, 5, 0.5), STANDARD, MobTraversalProfile.DEFAULT, 16, 8, climbing,
+                    new Pos(1.5, 5, 0.5), STANDARD, NavigationProfile.DEFAULT, 16, 8, climbing,
                     SearchControl.NONE);
 
             assertTrue(BlockTraversalData.isClimbable(state), id);
@@ -123,27 +120,27 @@ class GroundNodePathfinderTest {
         TestWorld world = ladderTower(5);
         Pos bottom = new Pos(0.5, 1, 0.5);
         Pos top = new Pos(1.5, 5, 0.5);
-        GroundCapabilities ascentOnly = GroundCapabilities.STANDARD
-                .withClimbables(ClimbableCapabilities.ascendOnly(1));
-        GroundCapabilities ascentOnlyWithoutLongFalls =
-                GroundCapabilities.builder()
+        NavigationProfile ascentOnly = NavigationProfile.DEFAULT
+                .toBuilder().climbables(ClimbableCapabilities.ascendOnly(1)).build();
+        NavigationProfile ascentOnlyWithoutLongFalls =
+                NavigationProfile.builder()
                         .maxFallDistance(1)
                         .climbables(ClimbableCapabilities.ascendOnly(1))
                         .build();
-        GroundCapabilities descentOnly = GroundCapabilities.builder()
+        NavigationProfile descentOnly = NavigationProfile.builder()
                 .maxFallDistance(1)
                 .climbables(ClimbableCapabilities.descendOnly(1))
                 .build();
 
         PathResult up = GroundSearches.find(world, bottom, top, STANDARD,
-                MobTraversalProfile.DEFAULT, 16, 8, ascentOnly, SearchControl.NONE);
+                NavigationProfile.DEFAULT, 16, 8, ascentOnly, SearchControl.NONE);
         PathResult downRejected = GroundSearches.find(world, top, bottom, STANDARD,
-                MobTraversalProfile.DEFAULT, 16, 8, ascentOnlyWithoutLongFalls, SearchControl.NONE);
+                NavigationProfile.DEFAULT, 16, 8, ascentOnlyWithoutLongFalls, SearchControl.NONE);
         PathResult down = GroundSearches.find(world, top, bottom, STANDARD,
-                MobTraversalProfile.DEFAULT, 16, 8, descentOnly, SearchControl.NONE);
+                NavigationProfile.DEFAULT, 16, 8, descentOnly, SearchControl.NONE);
         TestWorld broken = ladderTower(5).set(1, 3, 0, Block.AIR);
         PathResult gap = GroundSearches.find(broken, bottom, top, STANDARD,
-                MobTraversalProfile.DEFAULT, 16, 8, ascentOnly, SearchControl.NONE);
+                NavigationProfile.DEFAULT, 16, 8, ascentOnly, SearchControl.NONE);
 
         assertTrue(up.found(), up::toString);
         assertFalse(downRejected.found());
@@ -155,16 +152,16 @@ class GroundNodePathfinderTest {
     @Test
     void optInPlatformJumpCrossesOneCellGap() {
         TestWorld world = platformGap(2);
-        GroundCapabilities jumper = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile jumper = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(2)
                         .apexClearance(1)
-                        .build());
+                        .build()).build();
 
         PathResult ordinary = find(world, new Pos(0.5, 1, 0.5),
                 new Pos(2.5, 1, 0.5), STANDARD, 5);
         PathResult jumping = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(2.5, 1, 0.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 5, 8, jumper, SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 5, 8, jumper, SearchControl.NONE);
 
         assertFalse(ordinary.found());
         assertTrue(jumping.found(), jumping::toString);
@@ -173,7 +170,7 @@ class GroundNodePathfinderTest {
                 jumping.nodes().getLast().movement());
 
         PathResult arcBudgetRejected = GroundSearches.find(world, new Pos(0.5, 1, 0.5),
-                new Pos(2.5, 1, 0.5), STANDARD, MobTraversalProfile.DEFAULT, 2.5, 8, jumper,
+                new Pos(2.5, 1, 0.5), STANDARD, NavigationProfile.DEFAULT, 2.5, 8, jumper,
                 SearchControl.NONE);
         assertFalse(arcBudgetRejected.found(),
                 "maxPathLength must charge the jump arc, not only its chord");
@@ -182,21 +179,21 @@ class GroundNodePathfinderTest {
     @Test
     void configuredJumpDistanceIsAnInclusiveHardBoundary() {
         TestWorld world = platformGap(3);
-        GroundCapabilities tooShort = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile tooShort = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(2)
                         .apexClearance(1)
-                        .build());
-        GroundCapabilities exact = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+                        .build()).build();
+        NavigationProfile exact = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(3)
                         .apexClearance(1)
-                        .build());
+                        .build()).build();
 
         PathResult rejected = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(3.5, 1, 0.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 6, 8, tooShort, SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 6, 8, tooShort, SearchControl.NONE);
         PathResult accepted = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(3.5, 1, 0.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 6, 8, exact, SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 6, 8, exact, SearchControl.NONE);
 
         assertFalse(rejected.found());
         assertTrue(accepted.found(), accepted::toString);
@@ -209,20 +206,20 @@ class GroundNodePathfinderTest {
     void configuredRiseAndDropAreInclusiveHardBoundaries() {
         TestWorld rise = platformGapWithLandingSupportY(2, 1);
         TestWorld drop = platformGapWithLandingSupportY(2, -1);
-        GroundCapabilities levelOnly = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile levelOnly = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(2)
                         .maxRise(0.99)
                         .maxDrop(0.99)
                         .apexClearance(2)
-                        .build());
-        GroundCapabilities oneBlock = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+                        .build()).build();
+        NavigationProfile oneBlock = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(2)
                         .maxRise(1)
                         .maxDrop(1)
                         .apexClearance(2)
-                        .build());
+                        .build()).build();
 
         PathResult riseRejected = jumpPath(
                 rise, new Pos(0.5, 1, 0.5),
@@ -253,14 +250,14 @@ class GroundNodePathfinderTest {
             world.column(x, -1, 0, 4, Block.STONE);
             world.column(x, 1, 0, 4, Block.STONE);
         }
-        GroundCapabilities jumper = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile jumper = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(2)
                         .apexClearance(1)
-                        .build());
+                        .build()).build();
 
         PathResult result = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(6.5, 1, 0.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 12, 8, jumper, SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 12, 8, jumper, SearchControl.NONE);
 
         assertEquals(PathStatus.PARTIAL, result.status());
         assertEquals(2, result.nodes().getLast().graphX());
@@ -274,14 +271,14 @@ class GroundNodePathfinderTest {
     @Test
     void jumpCandidateChecksScaleLinearlyWithDistance() {
         TestWorld world = new TestWorld().set(0, 0, 0, Block.STONE);
-        GroundCapabilities jumper = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile jumper = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(32)
                         .apexClearance(1)
-                        .build());
+                        .build()).build();
 
         PathResult result = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(100.5, 1, 0.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 64, 8, jumper, SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 64, 8, jumper, SearchControl.NONE);
 
         assertEquals(PathStatus.PARTIAL, result.status());
         assertEquals(1, result.visitedNodes());
@@ -295,16 +292,16 @@ class GroundNodePathfinderTest {
         TestWorld clear = platformGap(2);
         TestWorld ceiling = platformGap(2)
                 .set(1, 3, 0, Block.STONE);
-        GroundCapabilities jumper = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile jumper = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(2)
                         .apexClearance(1)
-                        .build());
+                        .build()).build();
 
         PathResult accepted = GroundSearches.find(clear, new Pos(0.5, 1, 0.5), new Pos(2.5, 1, 0.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 5, 8, jumper, SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 5, 8, jumper, SearchControl.NONE);
         PathResult rejected = GroundSearches.find(ceiling, new Pos(0.5, 1, 0.5),
-                new Pos(2.5, 1, 0.5), STANDARD, MobTraversalProfile.DEFAULT, 5, 8, jumper,
+                new Pos(2.5, 1, 0.5), STANDARD, NavigationProfile.DEFAULT, 5, 8, jumper,
                 SearchControl.NONE);
 
         assertTrue(accepted.found(), accepted::toString);
@@ -322,16 +319,16 @@ class GroundNodePathfinderTest {
                 .set(3, 1, 0, Block.STONE_STAIRS
                         .withProperty("facing", "east")
                         .withProperty("half", "bottom"));
-        GroundCapabilities jumper = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile jumper = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(4)
                         .maxRise(1)
                         .maxDrop(1)
                         .apexClearance(1)
-                        .build());
+                        .build()).build();
 
         PathResult result = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(5.5, 1, 0.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 10, 8, jumper, SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 10, 8, jumper, SearchControl.NONE);
 
         assertTrue(result.found(), result::toString);
         assertTrue(result.nodes().stream().noneMatch(node ->
@@ -412,12 +409,12 @@ class GroundNodePathfinderTest {
         TestWorld world = new TestWorld()
                 .floor(-2, 4, -1, 1, 0, Block.STONE)
                 .set(1, 1, 0, Block.WATER);
-        MobTraversalProfile profile = MobTraversalProfile.builder("water_walker")
-                .malus(TerrainType.WATER, 0)
+        NavigationProfile profile = NavigationProfile.builder()
+                .terrainCost(TerrainType.WATER, 0)
                 .build();
 
         PathResult result = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(1.5, 1, 0.5),
-                STANDARD, profile, 8, 8, GroundCapabilities.STANDARD, SearchControl.NONE);
+                STANDARD, profile, 8, 8, NavigationProfile.DEFAULT, SearchControl.NONE);
 
         assertTrue(result.found(), result::toString);
         assertEquals(1, result.nodes().getLast().graphX());
@@ -437,11 +434,11 @@ class GroundNodePathfinderTest {
         }
 
         PathResult exactBoundary = GroundSearches.find(world, new Pos(0.5, 4, 0.5),
-                new Pos(3.5, 2, 0.5), STANDARD, MobTraversalProfile.DEFAULT, 8, 8,
-                GroundCapabilities.builder().maxFallDistance(2).build(), SearchControl.NONE);
+                new Pos(3.5, 2, 0.5), STANDARD, NavigationProfile.DEFAULT, 8, 8,
+                NavigationProfile.builder().maxFallDistance(2).build(), SearchControl.NONE);
         PathResult oneTooFar = GroundSearches.find(world, new Pos(0.5, 4, 0.5),
-                new Pos(3.5, 2, 0.5), STANDARD, MobTraversalProfile.DEFAULT, 8, 8,
-                GroundCapabilities.builder().maxFallDistance(1).build(), SearchControl.NONE);
+                new Pos(3.5, 2, 0.5), STANDARD, NavigationProfile.DEFAULT, 8, 8,
+                NavigationProfile.builder().maxFallDistance(1).build(), SearchControl.NONE);
 
         assertTrue(exactBoundary.found(), () -> exactBoundary.nodes().toString());
         assertEquals(2, exactBoundary.nodes().get(1).blockY());
@@ -453,8 +450,8 @@ class GroundNodePathfinderTest {
     void subBlockStepCapabilityStillGetsOneRecursiveJumpNode() {
         TestWorld world = jumpCorridor(Block.STONE);
         PathResult result = GroundSearches.find(world, new Pos(1.5, 1, 0.5), new Pos(3.5, 1, 0.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 6, 8,
-                GroundCapabilities.builder().maxStepHeight(0.5).build(), SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 6, 8,
+                NavigationProfile.builder().maxStepHeight(0.5).build(), SearchControl.NONE);
 
         assertTrue(result.found(), () -> result.nodes().toString());
         assertTrue(result.nodes().stream().anyMatch(node ->
@@ -466,7 +463,7 @@ class GroundNodePathfinderTest {
     void explicitAirborneStateDescendsToFirstNonPathfindableSupport() {
         TestWorld world = new TestWorld().floor(-3, 5, -2, 2, 0, Block.STONE);
         NavigationProfile zombie =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
 
         PathResult airborne = dispatch(world, new Pos(0.5, 4.2, 0.5),
                 new Pos(3.5, 1, 0.5), zombie,
@@ -505,11 +502,11 @@ class GroundNodePathfinderTest {
 
         PathResult chicken = dispatch(
                 water, new Pos(0.5, 1.2, 0.5), new Pos(3.5, 3, 0.5),
-                BuiltinNavigationProfiles.forEntityType(EntityType.CHICKEN),
+                NavigationProfile.of(EntityType.CHICKEN),
                 swimming);
         PathResult strider = dispatch(
                 lava, new Pos(0.5, 1.2, 0.5), new Pos(3.5, 3, 0.5),
-                BuiltinNavigationProfiles.forEntityType(EntityType.STRIDER),
+                NavigationProfile.of(EntityType.STRIDER),
                 lavaStanding);
 
         assertTrue(chicken.found(), chicken::toString);
@@ -526,7 +523,7 @@ class GroundNodePathfinderTest {
         world.column(3, 0, 1, 2, Block.STONE);
         world.column(4, 0, 1, 3, Block.STONE);
         NavigationProfile zombie =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
 
         PathResult highAir = dispatch(world, new Pos(0.5, 1, 0.5),
                 new Pos(5.5, 12, 0.5), zombie, EntityTraversalState.GROUNDED);
@@ -548,9 +545,9 @@ class GroundNodePathfinderTest {
         world.set(1, -1, 0, Block.STONE);
         var request = NavigationRequest.builder(world, new Pos(0.5, 1, 0.5),
                         new Pos(1.5, 1, 1.5), STANDARD,
-                        BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE))
+                        NavigationProfile.of(EntityType.ZOMBIE))
                 .influences(List.of((blocks, point, box) -> point.blockX() == 1 && point.blockZ() == 0
-                        ? InfluenceResult.forbidden("closed side") : InfluenceResult.NONE))
+                        ? InfluenceResult.forbidden() : InfluenceResult.NONE))
                 .build();
         var result = new EntityPathfinder().findPath(request, SearchControl.NONE);
         assertTrue(result.found());
@@ -564,10 +561,10 @@ class GroundNodePathfinderTest {
         NavigationInfluence expensiveTarget = (blocks, point, box) ->
                 point.blockX() == 1 && point.blockY() == 1
                         && point.blockZ() == 1
-                        ? InfluenceResult.penalty(100, "target")
+                        ? InfluenceResult.penalty(100)
                         : InfluenceResult.NONE;
         NavigationProfile zombie =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
 
         PathResult result = new EntityPathfinder().findPath(
                 NavigationRequest.builder(
@@ -594,11 +591,11 @@ class GroundNodePathfinderTest {
                 -3, 8, -3, 3, 0, Block.STONE);
         double oneExpansionBudget = 2.0 / (16 * 16);
         PathResult discovered = GroundSearches.find(world, new Pos(0.5, 1, 0.5),
-                new Pos(5.5, 1, 0.5), STANDARD, MobTraversalProfile.DEFAULT, 12, oneExpansionBudget,
-                GroundCapabilities.STANDARD, SearchControl.NONE);
+                new Pos(5.5, 1, 0.5), STANDARD, NavigationProfile.DEFAULT, 12, oneExpansionBudget,
+                NavigationProfile.DEFAULT, SearchControl.NONE);
         PathResult startOnly = GroundSearches.find(world, new Pos(0.5, 1, 0.5),
-                new Pos(5.5, 1, 0.5), STANDARD, MobTraversalProfile.DEFAULT, 12, 1.0 / (16 * 16),
-                GroundCapabilities.STANDARD, SearchControl.NONE);
+                new Pos(5.5, 1, 0.5), STANDARD, NavigationProfile.DEFAULT, 12, 1.0 / (16 * 16),
+                NavigationProfile.DEFAULT, SearchControl.NONE);
 
         assertEquals(PathStatus.PARTIAL, discovered.status());
         assertEquals(1, discovered.visitedNodes());
@@ -622,7 +619,7 @@ class GroundNodePathfinderTest {
                 0.6, 1.8, 0.6, new Vec(0.3, 0, 0.3));
 
         PathResult result = GroundSearches.find(world, new Pos(0.8, 1, 0.8), new Pos(4.5, 1, 1.5),
-                offsetBox, MobTraversalProfile.DEFAULT, 12, 1, GroundCapabilities.STANDARD,
+                offsetBox, NavigationProfile.DEFAULT, 12, 1, NavigationProfile.DEFAULT,
                 SearchControl.NONE);
 
         assertTrue(result.found(), result::toString);
@@ -684,8 +681,8 @@ class GroundNodePathfinderTest {
                 -3, 8, -3, 8, 0, Block.STONE);
 
         PathResult result = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(4.5, 1, 4.5),
-                STANDARD, MobTraversalProfile.DEFAULT, 20, 1,
-                GroundCapabilities.builder().allowDiagonal(false).build(), SearchControl.NONE);
+                STANDARD, NavigationProfile.DEFAULT, 20, 1,
+                NavigationProfile.builder().allowDiagonal(false).build(), SearchControl.NONE);
 
         assertTrue(result.found(), result::toString);
         for (int index = 1; index < result.nodes().size(); index++) {
@@ -699,14 +696,14 @@ class GroundNodePathfinderTest {
 
     private PathResult find(TestWorld world, Pos start, Pos goal,
                             BoundingBox box, double maxLength) {
-        return GroundSearches.find(world, start, goal, box, MobTraversalProfile.DEFAULT, maxLength,
-                8, GroundCapabilities.STANDARD, SearchControl.NONE);
+        return GroundSearches.find(world, start, goal, box, NavigationProfile.DEFAULT, maxLength,
+                8, NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     private PathResult jumpPath(
             TestWorld world, Pos start, Pos goal, BoundingBox box,
-            GroundCapabilities capabilities) {
-        return GroundSearches.find(world, start, goal, box, MobTraversalProfile.DEFAULT, 12, 8,
+            NavigationProfile capabilities) {
+        return GroundSearches.find(world, start, goal, box, NavigationProfile.DEFAULT, 12, 8,
                 capabilities, SearchControl.NONE);
     }
 

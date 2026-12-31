@@ -1,11 +1,7 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
@@ -54,7 +50,7 @@ class BuildHeightBoundaryTest {
         };
         var request = NavigationRequest.builder(world, new Pos(1, minY + 2, 1),
                         new Pos(6, minY + 2, 0), new BoundingBox(1.8, height, 1.8),
-                        BuiltinNavigationProfiles.forEntityType(type))
+                        NavigationProfile.of(type))
                 .entityState(new EntityTraversalState(false, false, Set.of(), minY, maxY, List.of()))
                 .build();
         var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
@@ -79,7 +75,7 @@ class BuildHeightBoundaryTest {
         };
         Pos start = new Pos(0.5, minY + 1, 0.5);
         var request = NavigationRequest.builder(world, start, start.add(6, 0, 0),
-                        new BoundingBox(width, 2, width), BuiltinNavigationProfiles.forEntityType(type))
+                        new BoundingBox(width, 2, width), NavigationProfile.of(type))
                 .entityState(new EntityTraversalState(true, false, Set.of(), minY, maxY, List.of()))
                 .build();
         var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
@@ -95,8 +91,7 @@ class BuildHeightBoundaryTest {
             return y == 0 && z == 0 && (x == 0 || x == 3) ? Block.STONE : Block.AIR;
         };
         var jump = PlatformJumpCapabilities.builder().maxHorizontalDistance(3).apexClearance(1).build();
-        var profile = NavigationProfile.builder(NavigationMode.GROUND, MobTraversalProfile.DEFAULT,
-                GroundCapabilities.STANDARD.withPlatformJump(jump)).build();
+        var profile = NavigationProfile.DEFAULT.toBuilder().platformJump(jump).build();
         var request = NavigationRequest.builder(islands, new Pos(0.5, 1, 0.5), new Pos(3.5, 1, 0.5),
                         new BoundingBox(0.6, 1.8, 0.6), profile)
                 .entityState(new EntityTraversalState(true, false, Set.of(), 0, maxY, List.of()))
@@ -129,7 +124,7 @@ class BuildHeightBoundaryTest {
         Pos reachable = start.add(5, 0, 0);
         var state = new EntityTraversalState(false, false, Set.of(), minY, maxY, List.of());
         var request = NavigationRequest.builder(world, start, unreachable, new BoundingBox(0.6, 3, 0.6),
-                        BuiltinNavigationProfiles.forEntityType(type)).entityState(state).build();
+                        NavigationProfile.of(type)).entityState(state).build();
         var path = new EntityPathfinder().findPathToAny(request, List.of(unreachable, reachable), SearchControl.NONE);
         assertTrue(path.found(), path::toString);
         assertEquals(reachable.asVec(), path.nodes().getLast().asVec());
@@ -151,7 +146,7 @@ class BuildHeightBoundaryTest {
                 new BoundingBox(0.6, 1, 0.6, new Vec(-0.3, -0.25, -0.3)),
                 new BoundingBox(0.6, 1, 0.6, new Vec(-0.3, 2.1, -0.3)))) {
             var request = NavigationRequest.builder(world, start, start, box,
-                    BuiltinNavigationProfiles.forEntityType(type)).entityState(state).build();
+                    NavigationProfile.of(type)).entityState(state).build();
             var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
             assertEquals(PathStatus.INVALID_REQUEST, path.status());
             assertTrue(path.nodes().isEmpty());
@@ -168,7 +163,7 @@ class BuildHeightBoundaryTest {
         for (var standable : List.of(Set.<Block>of(), Set.of(Block.WATER))) {
             var request = NavigationRequest.builder(water, new Pos(0.5, 2, 0.5),
                             new Pos(0.5, 15, 0.5), new BoundingBox(0.5, 0.5, 0.5),
-                            BuiltinNavigationProfiles.forEntityType(EntityType.CHICKEN))
+                            NavigationProfile.of(EntityType.CHICKEN))
                     .entityState(new EntityTraversalState(false, true, standable, 0, 15, List.of()))
                     .build();
             var result = new EntityPathfinder().findPath(request, SearchControl.NONE);
@@ -185,7 +180,7 @@ class BuildHeightBoundaryTest {
         for (int targetY : new int[]{Integer.MIN_VALUE, Integer.MAX_VALUE}) {
             var request = NavigationRequest.builder(world, new Pos(0.5, 1, 0.5),
                             new Pos(3.5, targetY, 0.5), new BoundingBox(0.6, 1.8, 0.6),
-                            BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE))
+                            NavigationProfile.of(EntityType.ZOMBIE))
                     .entityState(new EntityTraversalState(true, false, Set.of(), -8, 15, List.of()))
                     .build();
             var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
@@ -201,7 +196,7 @@ class BuildHeightBoundaryTest {
         NavigationRequest request = NavigationRequest.builder(world,
                         new Pos(0.5, 16, 0.5), new Pos(4.5, 16, 0.5),
                         new BoundingBox(0.6, 1.8, 0.6),
-                        BuiltinNavigationProfiles.forEntityType(
+                        NavigationProfile.of(
                                 EntityType.ZOMBIE))
                 .entityState(new EntityTraversalState(true, false, Set.of(),
                         -16, 15, List.of()))

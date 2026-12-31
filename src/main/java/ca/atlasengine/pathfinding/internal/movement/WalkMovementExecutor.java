@@ -3,7 +3,7 @@ package ca.atlasengine.pathfinding.internal.movement;
 import ca.atlasengine.pathfinding.MovementExecutionMode;
 import ca.atlasengine.pathfinding.internal.LoadedBlocks;
 import ca.atlasengine.pathfinding.result.PathNode;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.collision.CollisionUtils;
 import net.minestom.server.collision.PhysicsResult;
@@ -123,7 +123,7 @@ public final class WalkMovementExecutor implements MovementExecutor {
     private static double floatSpeed(MovementContext context) {
         Entity entity = context.entity();
         Instance instance = entity.getInstance();
-        if (instance == null || !context.profile().mobProfile().canFloat()) return Double.NaN;
+        if (instance == null || !context.profile().canFloat()) return Double.NaN;
         Block.Getter blocks = LoadedBlocks.view(instance);
         Point position = entity.getPosition();
         int x = position.blockX(), y = position.blockY(), z = position.blockZ();
@@ -217,7 +217,7 @@ public final class WalkMovementExecutor implements MovementExecutor {
     }
 
     private static double stepSweepHeight(MovementContext context) {
-        double configured = context.profile().groundCapabilities().maxStepHeight();
+        double configured = context.profile().maxStepHeight();
         return configured > 1 ? configured : STEP_HEIGHT;
     }
 

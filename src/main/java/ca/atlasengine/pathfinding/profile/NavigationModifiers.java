@@ -1,7 +1,6 @@
 package ca.atlasengine.pathfinding.profile;
 
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 
 import java.util.Arrays;
@@ -11,13 +10,22 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Immutable request-scoped changes to an entity's normal navigation profile.
+ * Changes on top of a {@link NavigationProfile}. What you do not set stays as
+ * the profile has it. This is the short way to give an ordinary mob an extra
+ * ability, for good or for one trip:
  *
- * <p>Use this for temporary goal or live-state behavior. Applying a modifier
- * creates a new profile; neither the baseline profile nor other concurrent
- * requests are mutated.</p>
+ * <pre>{@code
+ * NavigationModifiers burglar = NavigationModifiers.builder()
+ *         .canOpenDoors(true)
+ *         .platformJump(PlatformJumpCapabilities.acrossGaps(2))
+ *         .build();
+ *
+ * navigation.controller(mob, ControllerConfig.builder().modifiers(burglar).build());   // for good
+ * controller.moveTo(target, MoveOptions.of(burglar));                                  // for one trip
+ * }</pre>
  */
 public final class NavigationModifiers {
+    /** Changes nothing. */
     public static final NavigationModifiers NONE = builder().build();
 
     private final Map<TerrainType, Double> terrainCosts;
@@ -44,10 +52,12 @@ public final class NavigationModifiers {
         pathToTargetsBelowSurface = builder.pathToTargetsBelowSurface;
     }
 
+    /** The terrain costs that were set. */
     public Map<TerrainType, Double> terrainCosts() {
         return terrainCosts;
     }
 
+    /** A copy of a profile with these changes. */
     public NavigationProfile applyTo(NavigationProfile base) {
         if (base == null) throw new IllegalArgumentException("base");
         if (terrainCosts.isEmpty() && canPassDoors == null && canOpenDoors == null
@@ -56,27 +66,19 @@ public final class NavigationModifiers {
                 && pathToTargetsBelowSurface == null) {
             return base;
         }
-        MobTraversalProfile source = base.mobProfile();
-        MobTraversalProfile.Builder mob =
-                MobTraversalProfile.builder(source.name() + "_modified").from(source);
-        terrainCosts.forEach(mob::malus);
-        if (canPassDoors != null) mob.canPassDoors(canPassDoors);
+        NavigationProfile.Builder profile = base.toBuilder();
+        terrainCosts.forEach(profile::terrainCost);
+        if (canPassDoors != null) profile.canPassDoors(canPassDoors);
         // Whole-family replacement first, so canOpenDoors refines it rather than being overwritten.
-        if (blockManipulation != null) mob.blockManipulation(blockManipulation);
-        if (canOpenDoors != null) mob.canOpenDoors(canOpenDoors);
-        if (canFloat != null) mob.canFloat(canFloat);
-        if (canWalkOverFences != null) mob.canWalkOverFences(canWalkOverFences);
-
-        GroundCapabilities ground = base.groundCapabilities();
-        if (platformJump != null) ground = ground.withPlatformJump(platformJump);
-        if (climbables != null) ground = ground.withClimbables(climbables);
-
-        NavigationProfile profile = base.withMobProfile(mob.build()).withGroundCapabilities(ground);
-        if (avoidSun != null) profile = profile.withAvoidSun(avoidSun);
-        if (pathToTargetsBelowSurface != null) {
-            profile = profile.withPathToTargetsBelowSurface(pathToTargetsBelowSurface);
-        }
-        return profile;
+        if (blockManipulation != null) profile.blockManipulation(blockManipulation);
+        if (canOpenDoors != null) profile.canOpenDoors(canOpenDoors);
+        if (canFloat != null) profile.canFloat(canFloat);
+        if (canWalkOverFences != null) profile.canWalkOverFences(canWalkOverFences);
+        if (platformJump != null) profile.platformJump(platformJump);
+        if (climbables != null) profile.climbables(climbables);
+        if (avoidSun != null) profile.avoidSun(avoidSun);
+        if (pathToTargetsBelowSurface != null) profile.pathToTargetsBelowSurface(pathToTargetsBelowSurface);
+        return profile.build();
     }
 
     @Override
@@ -115,6 +117,7 @@ public final class NavigationModifiers {
         private Builder() {
         }
 
+        /** What stepping onto this terrain costs. Zero is free; negative closes it. */
         public Builder terrainCost(TerrainType type, double cost) {
             if (type == null || !Double.isFinite(cost)) {
                 throw new IllegalArgumentException("invalid terrain cost");
@@ -123,56 +126,58 @@ public final class NavigationModifiers {
             return this;
         }
 
+        /** Whether the mob may walk through doors, open ones included. */
         public Builder canPassDoors(boolean value) {
             canPassDoors = value;
             return this;
         }
 
+        /** Whether the mob opens doors by hand. */
         public Builder canOpenDoors(boolean value) {
             canOpenDoors = value;
             return this;
         }
 
-        /**
-         * Grants trapdoor or fence-gate manipulation, or closing behind, for
-         * the lifetime of one request. A later {@link #canOpenDoors(boolean)}
-         * still refines the door family on top of this.
-         */
+        /** Everything the mob opens: doors, trapdoors, gates. {@link #canOpenDoors} is applied after it. */
         public Builder blockManipulation(BlockManipulationCapabilities capabilities) {
             if (capabilities == null) throw new IllegalArgumentException("block manipulation capabilities");
             blockManipulation = capabilities;
             return this;
         }
 
+        /** Whether the mob stays at the water's surface rather than walking on the bottom. */
         public Builder canFloat(boolean value) {
             canFloat = value;
             return this;
         }
 
+        /** Whether fences and walls are no obstacle to the search. */
         public Builder canWalkOverFences(boolean value) {
             canWalkOverFences = value;
             return this;
         }
 
+        /** See {@link NavigationProfile.Builder#avoidSun(boolean)}. */
         public Builder avoidSun(boolean value) {
             avoidSun = value;
             return this;
         }
 
+        /** Jumps across gaps. */
         public Builder platformJump(PlatformJumpCapabilities capabilities) {
             if (capabilities == null) throw new IllegalArgumentException("platform jump capabilities");
             platformJump = capabilities;
             return this;
         }
 
-        /** Enables or disables intentional routes through climbable blocks. */
+        /** Routes up and down ladders. */
         public Builder climbables(ClimbableCapabilities capabilities) {
             if (capabilities == null) throw new IllegalArgumentException("climbable capabilities");
             climbables = capabilities;
             return this;
         }
 
-        /** Mirrors GroundPathNavigation's temporary buried-target switch. */
+        /** See {@link NavigationProfile.Builder#pathToTargetsBelowSurface(boolean)}. */
         public Builder pathToTargetsBelowSurface(boolean value) {
             pathToTargetsBelowSurface = value;
             return this;

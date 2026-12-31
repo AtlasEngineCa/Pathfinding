@@ -2,7 +2,6 @@ package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.internal.movement.MovementContext;
 import ca.atlasengine.pathfinding.internal.movement.PlatformJumpMovementExecutor;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -529,9 +528,8 @@ class PlatformJumpE2ETest {
     private static NavigationProfile jumpProfile(
             EntityType type, PlatformJumpCapabilities jump) {
         NavigationProfile base =
-                BuiltinNavigationProfiles.forEntityType(type);
-        return base.withGroundCapabilities(
-                base.groundCapabilities().withPlatformJump(jump));
+                NavigationProfile.of(type);
+        return base.toBuilder().platformJump(jump).build();
     }
 
     private static Instance preparedFlat(Env env) {

@@ -1,17 +1,12 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
-import jdk.jfr.Configuration;
-import jdk.jfr.Recording;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
@@ -23,6 +18,8 @@ import java.lang.management.ThreadMXBean;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import jdk.jfr.Configuration;
+import jdk.jfr.Recording;
 
 /** Opt-in JFR workload used by the {@code profilePathfinding} Gradle task. */
 public final class PathfindingProfileMain {
@@ -106,8 +103,8 @@ public final class PathfindingProfileMain {
             if (z < 6 || z > 8) world.column(36, z, 1, 3, Block.STONE);
         }
         return () -> GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(45.5, 1, 0.5),
-                new BoundingBox(0.8, 1.8, 0.8), MobTraversalProfile.DEFAULT, 100, 8,
-                GroundCapabilities.STANDARD, SearchControl.NONE);
+                new BoundingBox(0.8, 1.8, 0.8), NavigationProfile.DEFAULT, 100, 8,
+                NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     private static Workload mazeWorkload() {
@@ -121,8 +118,8 @@ public final class PathfindingProfileMain {
             positive = !positive;
         }
         return () -> GroundSearches.find(world, new Pos(0.5, 1, -20.5), new Pos(0.5, 1, 20.5),
-                new BoundingBox(0.8, 1.8, 0.8), MobTraversalProfile.DEFAULT, 200, 8,
-                GroundCapabilities.STANDARD, SearchControl.NONE);
+                new BoundingBox(0.8, 1.8, 0.8), NavigationProfile.DEFAULT, 200, 8,
+                NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
     private static Workload flyingWorkload() {
@@ -133,8 +130,7 @@ public final class PathfindingProfileMain {
             }
         }
         EntityPathfinder engine = new EntityPathfinder();
-        NavigationProfile profile = NavigationProfile.builder(NavigationMode.FLYING,
-                MobTraversalProfile.DEFAULT, GroundCapabilities.STANDARD).build();
+        NavigationProfile profile = NavigationProfile.builder().mode(NavigationMode.FLYING).build();
         NavigationRequest request = NavigationRequest.builder(world,
                         new Vec(0.5, 0.5, 0.5), new Vec(40.5, 0.5, 0.5),
                         new BoundingBox(0.6, 0.6, 0.6), profile)
@@ -151,8 +147,7 @@ public final class PathfindingProfileMain {
             }
         }
         EntityPathfinder engine = new EntityPathfinder();
-        NavigationProfile profile = NavigationProfile.builder(NavigationMode.GROUND,
-                MobTraversalProfile.DEFAULT, GroundCapabilities.STANDARD).build();
+        NavigationProfile profile = NavigationProfile.builder().build();
         NavigationRequest request = NavigationRequest.builder(world,
                         new Pos(0.5, 1, 0.5), new Pos(42.5, 1, 0.5),
                         new BoundingBox(1.8, 2.7, 1.8), profile)
@@ -170,11 +165,10 @@ public final class PathfindingProfileMain {
             world.set(2, y, 0, Block.STONE);
         }
         EntityPathfinder engine = new EntityPathfinder();
-        NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile base = NavigationProfile.of(
                 EntityType.ZOMBIE);
-        NavigationProfile climbing = base.withGroundCapabilities(
-                base.groundCapabilities().withClimbables(
-                        ClimbableCapabilities.STANDARD));
+        NavigationProfile climbing = base.toBuilder().climbables(
+                        ClimbableCapabilities.STANDARD).build();
         NavigationRequest request = NavigationRequest.builder(world,
                         new Pos(0.5, 1, 0.5), new Pos(1.5, 33, 0.5),
                         new BoundingBox(0.6, 1.8, 0.6), climbing)

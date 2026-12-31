@@ -2,10 +2,11 @@ package ca.atlasengine.pathfinding.search;
 
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.Footprint;
-import ca.atlasengine.pathfinding.profile.NavigationModifiers;
+import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
+import net.minestom.server.entity.Entity;
 import net.minestom.server.instance.block.Block;
 
 import java.util.List;
@@ -14,14 +15,33 @@ import java.util.Objects;
 import static ca.atlasengine.pathfinding.internal.Points.finite;
 
 /**
- * Immutable input for one entity-aware path search.
- * The start is the entity's world position at its feet. The target identifies
- * a graph cell by its block coordinates. For a wide body a graph cell anchors
- * the minimum corner of its footprint, so its waypoint can be offset from the
- * target. Entity controllers handle this conversion for world destinations.
+ * Everything one search needs to know. For an entity in the world,
+ * {@link #forEntity(Entity, Point)} fills it in:
  *
- * <p>Use {@link #builder(Block.Getter, Point, Point, BoundingBox,
- * NavigationProfile)} so search limits are named at the call site.</p>
+ * <pre>{@code
+ * NavigationPlan plan = navigation.plan(NavigationRequest.forEntity(mob, target).build()).join();
+ * }</pre>
+ *
+ * <p>{@link #builder} takes the parts one by one, for bodies that are not
+ * entities or worlds that are not instances. There the target names a block
+ * of the search grid: for a body wider than a block, that is the lowest
+ * corner of the blocks it fills, not its centre.</p>
+ *
+ * <p>The world is read from the searching thread, so {@code blocks} must allow
+ * that. Minestom instances do.</p>
+ *
+ * @param blocks               the world to search
+ * @param start                the body's feet
+ * @param target               the block to reach
+ * @param boundingBox          the body
+ * @param profile              how the body navigates
+ * @param maxPathLength        longest path to consider, in blocks from the start
+ * @param reachRange           blocks from the target at which the search may end, added up over the axes
+ * @param maxVisitedMultiplier scales how many positions the search may visit
+ * @param influences           rules about places
+ * @param seaLevel             used by profiles that prefer shallow water
+ * @param entityState          the entity's situation when the request was made
+ * @param nodeSearchRange      the search may visit sixteen positions per block of this range
  */
 public record NavigationRequest(
         Block.Getter blocks,
@@ -39,9 +59,9 @@ public record NavigationRequest(
 ) {
     private static final int OVERWORLD_SEA_LEVEL = 63;
 
-    /** Hard ceiling on per-node footprint work, well above any baseline mob. */
+    /** The largest body a search accepts, in blocks along any side. */
     public static final double MAX_BOUNDING_BOX_EXTENT = 64;
-    /** Bounds the cubic block scan performed when classifying one graph cell. */
+    /** The largest body a search accepts, in blocks filled. */
     public static final int MAX_FOOTPRINT_CELLS = 4096;
 
     public NavigationRequest {
@@ -74,10 +94,25 @@ public record NavigationRequest(
     }
 
     /**
-     * Starts a request with practical defaults: a 64-block path budget,
-     * exact target reach, normal visited-node budget, sea level 63, grounded
-     * state, no dynamic influences, and a node search range derived from the
-     * path budget.
+     * A request for an entity as it is now: its position, body, built-in
+     * profile, follow range, and the height limits of its instance. Call it on
+     * the entity's tick thread.
+     *
+     * @param target a world position, such as another entity's
+     */
+    public static Builder forEntity(Entity entity, Point target) {
+        return NavigationRequestFactory.forEntity(entity, target, null);
+    }
+
+    /** The same with a profile of your own. */
+    public static Builder forEntity(Entity entity, Point target, NavigationProfile profile) {
+        if (profile == null) throw new IllegalArgumentException("profile");
+        return NavigationRequestFactory.forEntity(entity, target, profile);
+    }
+
+    /**
+     * A request for a body standing on the ground in an overworld-like world.
+     * Paths may be 64 blocks long and must end in the target block.
      */
     public static Builder builder(
             Block.Getter blocks, Point start, Point target,
@@ -99,14 +134,6 @@ public record NavigationRequest(
                 view, start, target, boundingBox, profile, maxPathLength,
                 reachRange, maxVisitedMultiplier, influences, seaLevel,
                 entityState, nodeSearchRange);
-    }
-
-    public NavigationRequest withModifiers(NavigationModifiers modifiers) {
-        if (modifiers == null) throw new IllegalArgumentException("modifiers");
-        return new NavigationRequest(
-                blocks, start, target, boundingBox, modifiers.applyTo(profile),
-                maxPathLength, reachRange, maxVisitedMultiplier, influences,
-                seaLevel, entityState, nodeSearchRange);
     }
 
     public static final class Builder {
@@ -134,36 +161,43 @@ public record NavigationRequest(
             this.profile = profile;
         }
 
+        /** Defaults to 64 blocks. */
         public Builder maxPathLength(double value) {
             maxPathLength = value;
             return this;
         }
 
+        /** Defaults to zero, the target block itself. */
         public Builder reachRange(int value) {
             reachRange = value;
             return this;
         }
 
+        /** Scales how many positions the search may visit. Defaults to one. */
         public Builder maxVisitedMultiplier(double value) {
             maxVisitedMultiplier = value;
             return this;
         }
 
+        /** Defaults to none. */
         public Builder influences(List<NavigationInfluence> value) {
             influences = value;
             return this;
         }
 
+        /** Defaults to 63. */
         public Builder seaLevel(int value) {
             seaLevel = value;
             return this;
         }
 
+        /** Defaults to {@link EntityTraversalState#GROUNDED}. */
         public Builder entityState(EntityTraversalState value) {
             entityState = value;
             return this;
         }
 
+        /** Defaults to the longest path allowed, and at least 16. */
         public Builder nodeSearchRange(double value) {
             nodeSearchRange = value;
             explicitNodeSearchRange = true;

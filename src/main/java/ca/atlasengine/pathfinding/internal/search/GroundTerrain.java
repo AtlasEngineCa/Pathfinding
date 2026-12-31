@@ -1,11 +1,11 @@
 package ca.atlasengine.pathfinding.internal.search;
 
 import ca.atlasengine.pathfinding.internal.Footprint;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.collision.Shape;
@@ -77,7 +77,7 @@ public final class GroundTerrain {
 
     /** Classifies one footprint outside any search, with nothing cached. */
     public static TerrainType classify(Block.Getter blocks, int x, int y, int z, BoundingBox box,
-                                       MobTraversalProfile profile, boolean amphibious, SearchControl control) {
+                                       NavigationProfile profile, boolean amphibious, SearchControl control) {
         // Nothing here says whether the body climbs, so a ladder is read the lenient way.
         return classify(blocks, x, y, z, box, profile, amphibious, true, control, null, null, null, null);
     }
@@ -90,7 +90,7 @@ public final class GroundTerrain {
      * @param owner        the search node for this anchor, whose floor and openable flag are filled in, or null
      */
     static TerrainType classify(
-            Block.Getter blocks, int minX, int minY, int minZ, BoundingBox box, MobTraversalProfile profile,
+            Block.Getter blocks, int minX, int minY, int minZ, BoundingBox box, NavigationProfile profile,
             boolean waterBorderAtCellLevel, boolean climbs, SearchControl control, GroundHazards hazards,
             Block bodyBlock, Block supportBelow, SearchNode owner) {
         TerrainClassification classification = profile.classification();
@@ -131,7 +131,7 @@ public final class GroundTerrain {
                     below = block;
                     belowRaw = raw;
                     if (anchor) current = cell;
-                    if (!block.air() && profile.malus(cell) >= 0) {
+                    if (!block.air() && profile.terrainCost(cell) >= 0) {
                         var shape = block.collisionShape();
                         if (!shape.relativeStart().equals(shape.relativeEnd())) {
                             if (owner != null) {
@@ -203,7 +203,7 @@ public final class GroundTerrain {
      */
     private static boolean obstructs(
             Block.Getter blocks, Block block, int x, int y, int z, int footY,
-            Point stand, BoundingBox box, MobTraversalProfile profile, boolean climbs) {
+            Point stand, BoundingBox box, NavigationProfile profile, boolean climbs) {
         // A climbable column is held, not walked past, and the climb waypoint
         // stands the box outside the climb face rather than in the cell. To a
         // body that does not climb, a ladder is a plate on the wall it either
@@ -304,7 +304,7 @@ public final class GroundTerrain {
 
     private static TerrainType cellType(
             Block.Getter blocks, Block block, TerrainType raw, Block below, TerrainType belowRaw,
-            int x, int y, int z, MobTraversalProfile profile, TerrainClassification classification,
+            int x, int y, int z, NavigationProfile profile, TerrainClassification classification,
             boolean waterBorderAtCellLevel, Point rest, BoundingBox box, GroundHazards hazards) {
         TerrainType type = pathTypeAt(
                 blocks, block, raw, below, belowRaw, x, y, z, profile, classification, rest, box, hazards);
@@ -320,7 +320,7 @@ public final class GroundTerrain {
 
     private static TerrainType pathTypeAt(
             Block.Getter blocks, Block block, TerrainType type, Block below, TerrainType belowRaw,
-            int x, int y, int z, MobTraversalProfile profile, TerrainClassification classification,
+            int x, int y, int z, NavigationProfile profile, TerrainClassification classification,
             Point rest, BoundingBox box, GroundHazards hazards) {
         // An openable this profile toggles is read in the state the follower
         // leaves it in. The swung panel is a shape, not air, so a cell whose

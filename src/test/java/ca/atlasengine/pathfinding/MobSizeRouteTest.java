@@ -1,14 +1,14 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
-import ca.atlasengine.pathfinding.result.PathResult;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
-import ca.atlasengine.pathfinding.terrain.TerrainType;
+import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
+import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.EntityType;
@@ -23,8 +23,8 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Predicate;
 import java.util.SplittableRandom;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -55,7 +55,7 @@ class MobSizeRouteTest {
     @ParameterizedTest(name = "{0} {1} {2} rotated={3}")
     @MethodSource("routes")
     void bodyFitsTheEntireRoute(EntityType type, Body body, Course course, boolean rotated) {
-        var profile = BuiltinNavigationProfiles.forEntityType(type);
+        var profile = NavigationProfile.of(type);
         boolean water = profile.mode() == NavigationMode.WATER;
         Block interior = water ? Block.WATER : Block.AIR;
         Block.Getter world = (x, y, z, condition) -> {
@@ -102,7 +102,7 @@ class MobSizeRouteTest {
         Block interior = type == EntityType.COD ? Block.WATER : Block.AIR;
         Block.Getter world = (x, y, z, condition) ->
                 x < origin || z < origin || y < 1 ? Block.STONE : interior;
-        var profile = BuiltinNavigationProfiles.forEntityType(type);
+        var profile = NavigationProfile.of(type);
         var target = new Vec(origin + 8, 1, origin + 5);
         Vec start = body.waypointAt(origin, origin);
         var engine = new EntityPathfinder();
@@ -142,7 +142,7 @@ class MobSizeRouteTest {
                 .withY(lane == 1 ? 0.5 : 1.0);
         Vec goal = new Vec(rotated ? 0 : to, 1, rotated ? to : 0);
         var request = NavigationRequest.builder(world, start, goal, box,
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE)).build();
+                NavigationProfile.of(EntityType.ZOMBIE)).build();
         var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
         assertTrue(path.found(), path::toString);
         for (var node : path.nodes()) assertEquals(start.y(), node.y());
@@ -175,7 +175,7 @@ class MobSizeRouteTest {
         var box = new BoundingBox(body.width, body.height, body.depth);
         Vec start = body.waypointAt(1, 1);
         var request = NavigationRequest.builder(world, start, new Vec(13.5, 1, 13.5),
-                box, BuiltinNavigationProfiles.forEntityType(type)).maxPathLength(256).build();
+                box, NavigationProfile.of(type)).maxPathLength(256).build();
         var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
         boolean reachable = canReach(new Vec(1, 1, 1), new Vec(13, 1, 13),
                 p -> p.blockY() == 1 && fits(open, body, p.blockX(), p.blockZ()));
@@ -210,7 +210,7 @@ class MobSizeRouteTest {
         var box = new BoundingBox(body.width, body.height, body.depth);
         Vec goal = new Vec(14, 1, 1);
         var request = NavigationRequest.builder(world, body.waypointAt(0, 1), goal, box,
-                        BuiltinNavigationProfiles.forEntityType(type))
+                        NavigationProfile.of(type))
                 .entityState(new EntityTraversalState(false, false, Set.of(), 0, sizeY - 1, List.of()))
                 .maxPathLength(256).build();
         boolean reachable = canReach(new Vec(0, 1, 1), goal, p -> {
@@ -272,7 +272,7 @@ class MobSizeRouteTest {
             return x >= 0 && x <= 8 && y == 0 && z >= 0 && z < 2 ? Block.WATER : Block.STONE;
         };
         var request = NavigationRequest.builder(world, new Vec(1, 0, 1), new Vec(7, 0, 0), box,
-                BuiltinNavigationProfiles.forEntityType(EntityType.DOLPHIN)).build();
+                NavigationProfile.of(EntityType.DOLPHIN)).build();
         var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
         assertFalse(path.found());
         assertTrue(path.nodes().stream().allMatch(node -> node.graphX() < 2), path::toString);
@@ -289,14 +289,14 @@ class MobSizeRouteTest {
         Block.Getter waterline = (x, y, z, condition) -> y <= 0 ? Block.WATER : Block.AIR;
         var box = new BoundingBox(body.width, body.height, body.depth);
         var request = NavigationRequest.builder(waterline, body.waypointAt(0, 0).withY(feetY),
-                new Vec(0, feetY, 0), box, BuiltinNavigationProfiles.forEntityType(EntityType.DOLPHIN)).build();
+                new Vec(0, feetY, 0), box, NavigationProfile.of(EntityType.DOLPHIN)).build();
         var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
         assertTrue(path.found(), path::toString);
         assertEquals(1, path.nodes().size());
         boolean breaches = feetY + (int) body.height > 0;
         assertEquals(breaches ? TerrainType.BREACH : TerrainType.WATER, path.nodeCosts().getFirst().terrain());
         assertEquals(breaches ? PathNode.Movement.BREACH : PathNode.Movement.SWIM, path.nodes().getFirst().movement());
-        assertEquals(0, path.nodeCosts().getFirst().malus());
+        assertEquals(0, path.nodeCosts().getFirst().extraCost());
     }
 
     static Stream<Arguments> surfaceBanks() {
@@ -315,7 +315,7 @@ class MobSizeRouteTest {
         };
         var box = new BoundingBox(body.width, body.height, body.depth);
         var request = NavigationRequest.builder(bank, body.waypointAt(0, 0).withY(-3),
-                new Vec(10, -3, 0), box, BuiltinNavigationProfiles.forEntityType(type)).build();
+                new Vec(10, -3, 0), box, NavigationProfile.of(type)).build();
         var path = new EntityPathfinder().findPath(request, SearchControl.NONE);
         boolean fullySubmerged = body.height < 1;
         assertEquals(fullySubmerged || type == EntityType.DOLPHIN && !roof, path.found(), path::toString);

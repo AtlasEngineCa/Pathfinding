@@ -1,12 +1,11 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.adaptive.SharedMeshOptions;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPursuit;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
 import ca.atlasengine.pathfinding.event.RouteReplanEvent;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import net.kyori.adventure.key.Key;
 import net.minestom.server.coordinate.ChunkRange;
 import net.minestom.server.coordinate.Pos;
@@ -72,21 +71,19 @@ class NavigationLifecycleBoundaryE2ETest {
         }
 
         List<RouteReplanEvent.Reason> replans = new ArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.eventNode().addListener(RouteReplanEvent.class,
                     event -> replans.add(event.reason()));
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             Pos target = new Pos(8.5, 40, 0.5);
             List<PathNode> staleStraightRoute = new ArrayList<>();
             for (int x = 0; x <= 8; x++) {
                 staleStraightRoute.add(new PathNode(x + 0.5, 40, 0.5,
                         PathNode.Movement.WALK, x, 40, 0));
             }
-            controller.follow(new NavigationPlan(mob.getPosition(), target,
-                    mob.getBoundingBox(),
-                    BuiltinNavigationProfiles.forEntity(mob), PathStatus.FOUND,
-                    staleStraightRoute, staleStraightRoute.size(), 0, List.of()));
+            controller.follow(new NavigationPlan(mob.getPosition(), target, mob.getBoundingBox(), NavigationProfile.of(mob),
+                new PathResult(PathStatus.FOUND, staleStraightRoute, staleStraightRoute.size(), 0, List.of(), PathStop.REACHED)));
 
             runUntilTerminal(env, controller, 900);
 
@@ -211,9 +208,9 @@ class NavigationLifecycleBoundaryE2ETest {
         }
         EntityCreature mob = spawn(first, new Pos(0.5, 40, 0.5));
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
-            EntityNavigationController controller = navigation.controller(mob);
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(10.5, 40, 0.5));
             awaitActiveSearch(navigation);
             mob.setInstance(second, new Pos(0.5, 40, 0.5)).join();
@@ -237,9 +234,9 @@ class NavigationLifecycleBoundaryE2ETest {
         Instance instance = PursuitHarness.loadedGatedFlatInstance(env, gate);
         EntityCreature mob = spawn(instance, new Pos(2.5, 40, 2.5));
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
-            EntityNavigationController controller = navigation.controller(mob);
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(20.5, 40, 2.5));
             awaitActiveSearch(navigation);
 
@@ -267,9 +264,9 @@ class NavigationLifecycleBoundaryE2ETest {
         Instance instance = PursuitHarness.loadedGatedFlatInstance(env, gate);
         EntityCreature actor = spawn(instance, new Pos(0.5, 40, 0.5));
         EntityCreature target = spawn(instance, new Pos(10.5, 40, 0.5));
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).sharedMesh(SharedMeshOptions.ENABLED).build();
-             SharedMeshPursuit pursuit = navigation.sharedMesh().pursue(actor, target, 1, 0)) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).sharedMesh(SharedMeshPolicy.DEFAULT).build());
+             SharedMeshPursuit pursuit = new SharedMeshPursuit(navigation, actor, target, 1, 0, MoveOptions.DEFAULT)) {
             try {
                 gate.land(navigation);
                 for (int y = 40; y <= 42; y++) instance.setBlock(4, y, 0, Block.STONE);
@@ -300,10 +297,10 @@ class NavigationLifecycleBoundaryE2ETest {
         Instance instance = PursuitHarness.loadedGatedFlatInstance(env, gate);
         EntityCreature actor = spawn(instance, new Pos(0.5, 40, 0.5));
         EntityCreature target = spawn(instance, new Pos(10.5, 40, 0.5));
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).shedBackoffTicks(2)
-                .sharedMesh(SharedMeshOptions.ENABLED).build();
-             SharedMeshPursuit pursuit = navigation.sharedMesh().pursue(actor, target, 1, 0)) {
+                .sharedMesh(SharedMeshPolicy.DEFAULT).build());
+             SharedMeshPursuit pursuit = new SharedMeshPursuit(navigation, actor, target, 1, 0, MoveOptions.DEFAULT)) {
             try {
                 navigation.sharedMesh().disable();
                 for (int tick = 1; tick <= 10 && pursuit.nodes().isEmpty(); tick++) {
@@ -327,9 +324,9 @@ class NavigationLifecycleBoundaryE2ETest {
         Instance instance = preparedFlat(env);
         EntityCreature actor = spawn(instance, new Pos(0.5, 40, 0.5));
         Entity unspawned = new Entity(EntityType.ARMOR_STAND);
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).sharedMesh(SharedMeshOptions.ENABLED).build();
-             SharedMeshPursuit pursuit = navigation.sharedMesh().pursue(actor, unspawned, 1, 0)) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).sharedMesh(SharedMeshPolicy.DEFAULT).build());
+             SharedMeshPursuit pursuit = new SharedMeshPursuit(navigation, actor, unspawned, 1, 0, MoveOptions.DEFAULT)) {
             assertTrue(pursuit.closed(), "a target in no instance cannot be pursued");
             assertEquals(SharedMeshSource.UNSHARED_SEARCH, pursuit.source());
         } finally {
@@ -342,9 +339,9 @@ class NavigationLifecycleBoundaryE2ETest {
         Instance first = preparedFlat(env);
         Instance second = preparedFlat(env);
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
                 .parallelism(1).queueCapacity(8)
-                .sharedMesh(SharedMeshOptions.ENABLED).build()) {
+                .sharedMesh(SharedMeshPolicy.DEFAULT).build())) {
             assertPursuitClosesAfterTargetRemoval(
                     first, navigation, EntityType.BEE);
             assertPursuitClosesAfterTargetTransfer(
@@ -355,7 +352,7 @@ class NavigationLifecycleBoundaryE2ETest {
     private static EntityNavigationController controller(
             EntityCreature mob, AsyncEntityPathfindingService service) {
         return TestWorlds.controller(mob, service,
-                BuiltinNavigationProfiles.forEntity(mob), SPEED);
+                NavigationProfile.of(mob), SPEED);
     }
 
     private static EntityCreature spawn(Instance instance, Pos position) {
@@ -401,8 +398,7 @@ class NavigationLifecycleBoundaryE2ETest {
         actor.setInstance(instance, new Pos(0.5, 42, 0.5)).join();
         target.setInstance(instance, new Pos(8.5, 42, 0.5)).join();
         try {
-            SharedMeshPursuit pursuit = navigation.sharedMesh()
-                    .pursue(actor, target, 1, 0);
+            SharedMeshPursuit pursuit = new SharedMeshPursuit(navigation, actor, target, 1, 0, MoveOptions.DEFAULT);
             target.remove();
             pursuit.tick(1, 1);
             assertTrue(pursuit.closed(),
@@ -423,8 +419,7 @@ class NavigationLifecycleBoundaryE2ETest {
         actor.setInstance(first, new Pos(0.5, 40, 0.5)).join();
         target.setInstance(first, new Pos(8.5, 40, 0.5)).join();
         try {
-            SharedMeshPursuit pursuit = navigation.sharedMesh()
-                    .pursue(actor, target, 1, 0);
+            SharedMeshPursuit pursuit = new SharedMeshPursuit(navigation, actor, target, 1, 0, MoveOptions.DEFAULT);
             target.setInstance(second, new Pos(8.5, 40, 0.5)).join();
             pursuit.tick(1, 1);
             assertTrue(pursuit.closed(),
@@ -454,7 +449,7 @@ class NavigationLifecycleBoundaryE2ETest {
 
     private static void awaitActiveSearch(NavigationSystem navigation) {
         long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-        while (navigation.metricsSnapshot().searches().inFlight() == 0) {
+        while (navigation.metrics().searches().inFlight() == 0) {
             if (System.nanoTime() > deadline) fail("search never became active");
             Thread.onSpinWait();
         }

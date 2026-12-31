@@ -3,19 +3,17 @@ package ca.atlasengine.pathfinding.profile;
 import java.util.Objects;
 
 /**
- * Opt-in platform-to-platform jumping limits.
+ * Jumps across gaps. Off for every built-in mob.
  *
- * <p>The horizontal distance is measured between graph-cell anchors. A value
- * of {@code 2} can cross one unsupported cell. Jump edges are generated only
- * across open gaps; ordinary carpets, slabs, stairs, and walkable ground keep
- * using normal walk/step edges.</p>
+ * <pre>{@code
+ * PlatformJumpCapabilities.acrossGaps(2).withRise(1).withDrop(2)
+ * }</pre>
  *
- * <p>All four limits are distances, so this is not a record: a
- * positional constructor would let any permutation of them compile into a
- * different mob. Reach an instance through {@link #acrossGaps(int)} or
- * {@link #builder()}.</p>
+ * <p>The mob jumps only where there is no floor to walk on, from and onto full
+ * blocks, and only if its body fits along the whole arc.</p>
  */
 public final class PlatformJumpCapabilities {
+    /** Never jumps gaps. */
     public static final PlatformJumpCapabilities DISABLED = new PlatformJumpCapabilities(0, 0, 0, 0);
 
     private final double maxHorizontalDistance;
@@ -41,51 +39,55 @@ public final class PlatformJumpCapabilities {
     }
 
     /**
-     * Limits sized by the widest run of unsupported cells to cross on the
-     * level, leaving rise and drop at zero.
-     *
-     * <p>The stored distance is measured between graph-cell anchors, so a
-     * footprint wider or deeper than one cell needs the cells it straddles
-     * added on top of {@code gapCells}.</p>
+     * Jumps gaps up to this many blocks wide, landing at the same height. A
+     * mob wider than one block needs one more for each extra block it fills.
      */
     public static PlatformJumpCapabilities acrossGaps(int gapCells) {
         if (gapCells < 0 || gapCells > 31) throw new IllegalArgumentException("gapCells");
         return new PlatformJumpCapabilities(gapCells + 1, 0, 0, 1);
     }
 
-    /** Names each limit. Every unstated limit is zero. */
+    /** A builder for exact limits. Those you do not set are zero. */
     public static Builder builder() {
         return new Builder();
     }
 
+    /** The longest jump, from block to block: 2 crosses a gap of 1. */
     public double maxHorizontalDistance() {
         return maxHorizontalDistance;
     }
 
+    /** Blocks the landing may be higher. */
     public double maxRise() {
         return maxRise;
     }
 
+    /** Blocks the landing may be lower. */
     public double maxDrop() {
         return maxDrop;
     }
 
+    /** Height of the arc above the higher of its two ends. */
     public double apexClearance() {
         return apexClearance;
     }
 
+    /** The same, landing up to this many blocks higher. */
     public PlatformJumpCapabilities withRise(double rise) {
         return new PlatformJumpCapabilities(maxHorizontalDistance, rise, maxDrop, apexClearance);
     }
 
+    /** The same, landing up to this many blocks lower. */
     public PlatformJumpCapabilities withDrop(double drop) {
         return new PlatformJumpCapabilities(maxHorizontalDistance, maxRise, drop, apexClearance);
     }
 
+    /** The same with another arc height. */
     public PlatformJumpCapabilities withApexClearance(double clearance) {
         return new PlatformJumpCapabilities(maxHorizontalDistance, maxRise, maxDrop, clearance);
     }
 
+    /** Whether the mob jumps any gap. */
     public boolean enabled() {
         return maxHorizontalDistance >= 2;
     }
@@ -113,7 +115,7 @@ public final class PlatformJumpCapabilities {
                 + ", apexClearance=" + apexClearance + "]";
     }
 
-    /** Every limit defaults to zero, which is {@link #DISABLED}. */
+    /** Every limit starts at zero. */
     public static final class Builder {
         private double maxHorizontalDistance;
         private double maxRise;

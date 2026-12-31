@@ -1,7 +1,7 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
@@ -624,8 +624,7 @@ class GeneratedNavigatorE2ETest {
             EntityNavigationController controller =
                     TestWorlds.builtinController(mob, service, 0.18);
             mob.controller = controller;
-            assertEquals(expectedMode, BuiltinNavigationProfiles
-                    .forEntityType(type).mode(), label);
+            assertEquals(expectedMode, NavigationProfile.of(type).mode(), label);
             controller.moveTo(goal);
             runUntilTerminal(env, controller, 2_000);
 
@@ -637,7 +636,7 @@ class GeneratedNavigatorE2ETest {
                     () -> label + ", follower made insufficient progress");
             assertNoLongFreeze(mob.positions, 180, label);
             assertCollisionFree(mob, solids, label);
-            assertRouteWasNonTrivial(controller.nodes(), label);
+            assertRouteWasNonTrivial(mob.longestRoute, label);
         } finally {
             mob.remove();
         }
@@ -927,6 +926,8 @@ class GeneratedNavigatorE2ETest {
 
     private static final class TrackedCreature extends EntityCreature {
         private final List<Pos> positions = new ArrayList<>();
+        /** The last route followed may be only the final leg of a longer one. */
+        private List<PathNode> longestRoute = List.of();
         private EntityNavigationController controller;
 
         private TrackedCreature(EntityType type) {
@@ -936,7 +937,10 @@ class GeneratedNavigatorE2ETest {
         @Override
         public void update(long time) {
             positions.add(getPosition());
-            if (controller != null) controller.tick();
+            if (controller != null) {
+                controller.tick();
+                if (controller.nodes().size() > longestRoute.size()) longestRoute = controller.nodes();
+            }
             super.update(time);
         }
     }

@@ -3,22 +3,22 @@ package ca.atlasengine.pathfinding.internal.movement;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.Footprint;
 import ca.atlasengine.pathfinding.internal.LoadedBlocks;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
-import ca.atlasengine.pathfinding.search.StartNodeSampler;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.LivingEntity;
 import net.minestom.server.entity.attribute.Attribute;
 import net.minestom.server.instance.Instance;
+import net.minestom.server.instance.block.Block;
 
 import java.util.List;
+import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.random.RandomGenerator;
 
@@ -43,10 +43,26 @@ public final class NavigationRequestFactory {
         this.startNodeRandom = startNodeRandom;
     }
 
-    public NavigationRequest build(NavigationProfile profile, Instance instance,
-                                   Point start, Point destination, BoundingBox box,
-                                   List<NavigationInfluence> influences,
-                                   double searchRangeMultiplier, boolean entityInWater) {
+    /** A request for the entity as it is now, with its built-in profile when {@code custom} is null. */
+    public static NavigationRequest.Builder forEntity(Entity entity, Point destination, NavigationProfile custom) {
+        if (entity == null || entity.getInstance() == null || destination == null) {
+            throw new IllegalArgumentException("an entity in an instance and a target are required");
+        }
+        Instance instance = entity.getInstance();
+        BoundingBox box = entity.getBoundingBox();
+        boolean inWater = RouteGeometry.volumeTouchesWater(LoadedBlocks.view(instance), entity.getPosition(), box);
+        NavigationProfile profile = BuiltinNavigationProfiles.withLiveTerrainState(
+                BuiltinNavigationProfiles.withVehicle(
+                        custom == null ? BuiltinNavigationProfiles.forEntity(entity) : custom, entity),
+                entity.getEntityType(), entity.isOnFire(), inWater);
+        return new NavigationRequestFactory(entity, custom == null, entityRandomOrNull(entity), 0)
+                .builder(profile, instance, entity.getPosition(), destination, box, List.of(), 1, inWater);
+    }
+
+    public NavigationRequest.Builder builder(NavigationProfile profile, Instance instance,
+                                             Point start, Point destination, BoundingBox box,
+                                             List<NavigationInfluence> influences,
+                                             double searchRangeMultiplier, boolean entityInWater) {
         double searchRange = searchRange(entity, refreshBuiltinProfile) * searchRangeMultiplier;
         return NavigationRequest.builder(instance, start, Footprint.graphPosition(destination, box),
                         box, snapshotRailState(profile, instance, start))
@@ -55,8 +71,7 @@ public final class NavigationRequestFactory {
                 .maxVisitedMultiplier(searchRangeMultiplier)
                 .influences(influences)
                 .entityState(snapshotEntityState(profile, instance, entityInWater))
-                .nodeSearchRange(searchRange)
-                .build();
+                .nodeSearchRange(searchRange);
     }
 
     /** A generator seeded from the entity's identity, or null for no entity. */
@@ -71,12 +86,8 @@ public final class NavigationRequestFactory {
             NavigationProfile profile, Instance instance, Point start) {
         // A replan can start from a route node whose chunk has since unloaded.
         boolean onRail = BlockTraversalData.isRailAt(LoadedBlocks.view(instance), start);
-        MobTraversalProfile base = profile.mobProfile();
-        if (base.currentlyOnRail() == onRail) return profile;
-        return profile.withMobProfile(MobTraversalProfile.builder(base.name() + "_request")
-                .from(base)
-                .currentlyOnRail(onRail)
-                .build());
+        return profile.currentlyOnRail() == onRail ? profile
+                : profile.toBuilder().currentlyOnRail(onRail).build();
     }
 
     /**
@@ -94,10 +105,15 @@ public final class NavigationRequestFactory {
     private EntityTraversalState snapshotEntityState(
             NavigationProfile profile, Instance instance, boolean entityInWater) {
         return new EntityTraversalState(
-                entity.isOnGround(), entityInWater, profile.mobProfile().standableFluids(),
+                entity.isOnGround(), entityInWater, standableFluids(profile),
                 instance.getCachedDimensionType().minY(),
                 instance.getCachedDimensionType().maxY() - 1,
                 startCandidates(profile));
+    }
+
+    /** The fluids the profile treats as ground. */
+    public static Set<Block> standableFluids(NavigationProfile profile) {
+        return profile.standsOnLava() ? Set.of(Block.LAVA) : Set.of();
     }
 
     private List<Point> startCandidates(NavigationProfile profile) {

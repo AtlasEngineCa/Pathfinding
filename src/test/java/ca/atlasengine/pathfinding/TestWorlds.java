@@ -1,8 +1,8 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
+import ca.atlasengine.pathfinding.result.PathNodeCost;
+import ca.atlasengine.pathfinding.result.PathResult;
 import net.minestom.server.coordinate.ChunkRange;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.Entity;
@@ -23,6 +23,9 @@ public final class TestWorlds {
 
     private TestWorlds() {
     }
+
+    /** For tests that decide themselves when a controller ticks. */
+    public static final ControllerConfig MANUAL = ControllerConfig.builder().autoTick(false).build();
 
     /** A flat instance with every chunk within {@code chunkRadius} of the origin loaded. */
     public static Instance loadedFlat(Env env, int chunkRadius) {
@@ -61,30 +64,33 @@ public final class TestWorlds {
     public static EntityNavigationController controller(
             Entity entity, AsyncEntityPathfindingService service,
             NavigationProfile profile, double movementPerTick) {
-        return direct(entity, service, profile, false, movementPerTick);
+        return direct(entity, service, ControllerConfig.builder()
+                .profile(profile).movementPerTick(movementPerTick).build());
     }
 
     /** As {@link #controller}, with the entity type's built-in profile. */
     public static EntityNavigationController builtinController(
             Entity entity, AsyncEntityPathfindingService service,
             double movementPerTick) {
-        return direct(entity, service,
-                BuiltinNavigationProfiles.forEntity(entity), true,
-                movementPerTick);
+        return direct(entity, service, ControllerConfig.builder()
+                .movementPerTick(movementPerTick).build());
     }
 
     private static EntityNavigationController direct(
-            Entity entity, AsyncEntityPathfindingService service,
-            NavigationProfile profile, boolean builtin,
-            double movementPerTick) {
-        return new EntityNavigationController(entity, service.metrics(),
-                profile, movementPerTick, builtin,
-                MovementExecutionMode.PHYSICS_VELOCITY, 0,
-                NavigationRequestFactory.entityRandomOrNull(entity),
+            Entity entity, AsyncEntityPathfindingService service, ControllerConfig config) {
+        return new EntityNavigationController(entity, config, service.metrics(),
                 (key, request, priority) -> service.submitLatest(key, request),
                 new ControllerSchedulingOptions(1, service.parallelism(),
                         ControllerSchedulingOptions.DEFAULT_MINIMUM_SEARCH_STALL_TICKS,
                         ControllerSchedulingOptions.DEFAULT_SHED_BACKOFF_TICKS));
+    }
+
+    /** The price of one route cell, or null when the result has none. */
+    public static PathNodeCost costAt(PathResult result, int x, int y, int z) {
+        for (PathNodeCost cost : result.nodeCosts()) {
+            if (cost.graphX() == x && cost.graphY() == y && cost.graphZ() == z) return cost;
+        }
+        return null;
     }
 
     /** Ticks until the controller holds a route. */

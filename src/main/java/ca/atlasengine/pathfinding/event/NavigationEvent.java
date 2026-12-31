@@ -3,12 +3,9 @@ package ca.atlasengine.pathfinding.event;
 import net.minestom.server.event.Event;
 
 /**
- * Anything a {@link ca.atlasengine.pathfinding.NavigationSystem} announces.
- *
- * <p>Every event is called on the thread that ticked the controller, so a
- * listener may touch the entity directly. Searches themselves run on worker
- * threads and never call listeners; a completed search is announced when the
- * owning controller next ticks and adopts it.</p>
+ * Anything {@link ca.atlasengine.pathfinding.NavigationSystem#eventNode()}
+ * announces. Listeners run on the tick thread of the mob concerned, so they
+ * may touch it.
  */
 public interface NavigationEvent extends Event {
 }

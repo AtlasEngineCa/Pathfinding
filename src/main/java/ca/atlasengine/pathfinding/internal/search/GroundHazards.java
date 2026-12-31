@@ -1,7 +1,7 @@
 package ca.atlasengine.pathfinding.internal.search;
 
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.instance.block.Block;
 

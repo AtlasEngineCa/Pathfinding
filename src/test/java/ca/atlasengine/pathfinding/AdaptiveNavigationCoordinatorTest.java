@@ -1,28 +1,25 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshHandle;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshRetention;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
-import ca.atlasengine.pathfinding.influence.AllowedNavigationAreas;
-import ca.atlasengine.pathfinding.influence.BlockAvoidanceInfluence;
-import ca.atlasengine.pathfinding.influence.EntityFearInfluence;
-import ca.atlasengine.pathfinding.influence.EntitySnapshot;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.influence.ReturnRadiusInfluence;
 import ca.atlasengine.pathfinding.internal.adaptive.NavigationPlanParity;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshCoordinator;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshHandle;
+import ca.atlasengine.pathfinding.internal.influence.AllowedNavigationAreas;
+import ca.atlasengine.pathfinding.internal.influence.BlockAvoidanceInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntityFearInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntitySnapshot;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
+import ca.atlasengine.pathfinding.internal.influence.ReturnRadiusInfluence;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
@@ -58,7 +55,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AdaptiveNavigationCoordinatorTest {
     private static final BoundingBox SMALL = new BoundingBox(0.6, 1.8, 0.6);
     private static final NavigationProfile GROUND =
-            BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+            NavigationProfile.of(EntityType.ZOMBIE);
 
     @Test
     void promotesCompatibleTrafficAndStopsSubmittingIndividualSearches() {
@@ -101,7 +98,7 @@ class AdaptiveNavigationCoordinatorTest {
         SharedMeshCoordinator coordinator = coordinator(2, searches);
         TestWorld firstWorld = new TestWorld();
         TestWorld secondWorld = new TestWorld();
-        NavigationProfile flying = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile flying = NavigationProfile.of(
                 EntityType.BEE);
 
         coordinator.request("small", "target", 1, 0,
@@ -128,9 +125,8 @@ class AdaptiveNavigationCoordinatorTest {
         AtomicInteger searches = new AtomicInteger();
         SharedMeshCoordinator coordinator = coordinator(2, searches);
         TestWorld world = new TestWorld();
-        NavigationProfile climbing = GROUND.withGroundCapabilities(
-                GROUND.groundCapabilities().withClimbables(
-                        ClimbableCapabilities.STANDARD));
+        NavigationProfile climbing = GROUND.toBuilder().climbables(
+                        ClimbableCapabilities.STANDARD).build();
 
         coordinator.request("ground", "target", 1, 0,
                 request(world, new Pos(1, 1, 1), new Pos(10, 4, 1),
@@ -152,7 +148,7 @@ class AdaptiveNavigationCoordinatorTest {
         Pos start = new Pos(1.5, 1, 1.5);
         Pos target = new Pos(10.5, 1, 1.5);
         NavigationInfluence influence = (blocks, point, box) ->
-                InfluenceResult.penalty(2, "test");
+                InfluenceResult.penalty(2);
         // The build-height bounds are the traversal snapshot's graph half.
         // minBuildHeight bounds the downward scan that classifies any
         // neighbour and gates the fly evaluator on every cell; maxBuildHeight
@@ -973,8 +969,9 @@ class AdaptiveNavigationCoordinatorTest {
     }
 
     private static NavigationInfluence identityOnly() {
-        String reason = new StringBuilder("identity").toString();
-        return (blocks, point, box) -> InfluenceResult.penalty(2, reason);
+        // Capturing a value makes every call a new instance.
+        double[] cost = {2};
+        return (blocks, point, box) -> InfluenceResult.penalty(cost[0]);
     }
 
     private static final List<Supplier<NavigationInfluence>> INFLUENCE_KINDS =
@@ -984,10 +981,8 @@ class AdaptiveNavigationCoordinatorTest {
                     () -> new EntityFearInfluence(List.of(new EntitySnapshot(
                             new UUID(1, 2), EntityType.CREEPER, new Vec(9.5, 1, 9.5))),
                             4, 2, 12),
-                    () -> AllowedNavigationAreas.of(new NavigationArea(
-                            new Vec(-8, -8, -8), new Vec(40, 8, 40), "field")),
-                    () -> new NavigationZoneInfluence(new Vec(4, 0, 4),
-                            new Vec(6, 4, 6), true, 6, "zone"),
+                    () -> new AllowedNavigationAreas(List.of(new NavigationArea(new Vec(-8, -8, -8), new Vec(40, 8, 40)))),
+                    () -> new NavigationZoneInfluence(new NavigationArea(new Vec(4, 0, 4), new Vec(6, 4, 6)), true, 6),
                     () -> new ReturnRadiusInfluence(
                             new Vec(1, 1, 1), new Vec(1, 1, 1), 40));
 
@@ -1003,10 +998,8 @@ class AdaptiveNavigationCoordinatorTest {
                     () -> new EntityFearInfluence(List.of(new EntitySnapshot(
                             new UUID(1, 2), EntityType.CREEPER, new Vec(9.5, 1, 9.6))),
                             4, 2, 12),
-                    () -> AllowedNavigationAreas.of(new NavigationArea(
-                            new Vec(-8, -8, -8), new Vec(39, 8, 40), "field")),
-                    () -> new NavigationZoneInfluence(new Vec(5, 0, 4),
-                            new Vec(7, 4, 6), true, 6, "zone"),
+                    () -> new AllowedNavigationAreas(List.of(new NavigationArea(new Vec(-8, -8, -8), new Vec(39, 8, 40)))),
+                    () -> new NavigationZoneInfluence(new NavigationArea(new Vec(5, 0, 4), new Vec(7, 4, 6)), true, 6),
                     () -> new ReturnRadiusInfluence(
                             new Vec(1, 1, 1), new Vec(1, 1, 1), 39));
 
@@ -1030,8 +1023,8 @@ class AdaptiveNavigationCoordinatorTest {
         }
         handles.forEach(handle -> handle.plan().join());
 
-        NavigationMetricsSnapshot.AdaptiveSourceCounts sources =
-                metrics.snapshot().adaptiveSources();
+        NavigationMetricsSnapshot.SharedMeshCounts sources =
+                metrics.snapshot().sharedMesh();
         assertEquals(4, sources.total());
         assertEquals(2, sources.individualSearch());
         assertEquals(2, sources.sharedTargetField());
@@ -1080,8 +1073,8 @@ class AdaptiveNavigationCoordinatorTest {
                 certifying.source());
         assertEquals(SharedMeshSource.UNTRACKED_FALLBACK,
                 untracked.source());
-        NavigationMetricsSnapshot.AdaptiveSourceCounts sources =
-                metrics.snapshot().adaptiveSources();
+        NavigationMetricsSnapshot.SharedMeshCounts sources =
+                metrics.snapshot().sharedMesh();
         assertEquals(2, sources.individualSearch());
         assertEquals(1, sources.parityCertificationSearch());
         assertEquals(1, sources.untrackedFallback());
@@ -1168,7 +1161,7 @@ class AdaptiveNavigationCoordinatorTest {
                         new Pos(20.5, 1, 1.5), SMALL, GROUND)).plan().join();
 
         assertEquals(1, coordinator.metrics().snapshot()
-                .adaptiveSources().individualSearch());
+                .sharedMesh().individualSearch());
         coordinator.close();
     }
 
@@ -1436,16 +1429,13 @@ class AdaptiveNavigationCoordinatorTest {
         searches.incrementAndGet();
         Pos start = request.start().asPos();
         Pos target = request.target().asPos();
-        return CompletableFuture.completedFuture(new NavigationPlan(
-                start, target, request.boundingBox(), request.profile(),
-                PathStatus.FOUND,
-                List.of(new PathNode(start.x(), start.y(), start.z(),
+        return CompletableFuture.completedFuture(new NavigationPlan(start, target, request.boundingBox(), request.profile(),
+                new PathResult(PathStatus.FOUND, List.of(new PathNode(start.x(), start.y(), start.z(),
                                 PathNode.Movement.WALK,
                                 start.blockX(), start.blockY(), start.blockZ()),
                         new PathNode(target.x(), target.y(), target.z(),
                                 PathNode.Movement.WALK,
-                                target.blockX(), target.blockY(), target.blockZ())),
-                2, 8, List.of()));
+                                target.blockX(), target.blockY(), target.blockZ())), 2, 8, List.of(), PathStop.REACHED)));
     }
 
     private static NavigationPlan corridorPlan(NavigationRequest request) {
@@ -1457,10 +1447,8 @@ class AdaptiveNavigationCoordinatorTest {
                     request.start().z(), PathNode.Movement.WALK,
                     x, request.start().blockY(), request.start().blockZ()));
         }
-        return new NavigationPlan(
-                request.start(), request.target(), request.boundingBox(),
-                request.profile(), PathStatus.FOUND, nodes,
-                nodes.size(), nodes.size() * 8, List.of());
+        return new NavigationPlan(request.start(), request.target(), request.boundingBox(), request.profile(),
+                new PathResult(PathStatus.FOUND, nodes, nodes.size(), nodes.size() * 8, List.of(), PathStop.REACHED));
     }
 
     private static NavigationPlan detourPlan(NavigationRequest request) {
@@ -1469,9 +1457,8 @@ class AdaptiveNavigationCoordinatorTest {
                 new PathNode(2.5, 1, 2.5, PathNode.Movement.WALK, 2, 1, 2),
                 new PathNode(4.5, 1, 2.5, PathNode.Movement.WALK, 4, 1, 2),
                 new PathNode(4.5, 1, 0.5, PathNode.Movement.WALK, 4, 1, 0));
-        return new NavigationPlan(
-                request.start(), request.target(), request.boundingBox(),
-                request.profile(), PathStatus.FOUND, nodes, 4, 32, List.of());
+        return new NavigationPlan(request.start(), request.target(), request.boundingBox(), request.profile(),
+                new PathResult(PathStatus.FOUND, nodes, 4, 32, List.of(), PathStop.REACHED));
     }
 
     private static NavigationRequest request(

@@ -1,10 +1,10 @@
 package ca.atlasengine.pathfinding.internal.movement;
 
 import ca.atlasengine.pathfinding.internal.LoadedBlocks;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTagIndex;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
-import ca.atlasengine.pathfinding.terrain.BlockTagIndex;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.instance.Instance;
 import net.minestom.server.instance.block.Block;

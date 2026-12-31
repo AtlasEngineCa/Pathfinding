@@ -1,7 +1,7 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.event.RouteReplanEvent;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
@@ -51,7 +51,7 @@ class WorldBoundaryE2ETest {
             navigation.eventNode().addListener(RouteReplanEvent.class, e -> {
                 if (e.reason() == RouteReplanEvent.Reason.BLOCK_CHANGE) changes.incrementAndGet();
             });
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Vec(10.5, 40, 0.5));
             TestWorlds.tickUntil(env, controller, controller::targetUnreachable,
                     () -> "never exhausted the enclosed route: " + controller.state());
@@ -72,7 +72,7 @@ class WorldBoundaryE2ETest {
         EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
         try (NavigationSystem navigation = NavigationSystem.create()) {
             navigation.watchBlockChanges(instance);
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Vec(10.5, 40, 0.5));
             gate.land(navigation);
             int initial = controller.generation();
@@ -103,12 +103,12 @@ class WorldBoundaryE2ETest {
         Instance instance = TestWorlds.loadedFlat(env, 2);
         EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
         try (NavigationSystem navigation = NavigationSystem.create()) {
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             var nodes = java.util.stream.IntStream.range(0, 32)
                     .mapToObj(i -> new PathNode(i + 0.5, 40, 0.5, PathNode.Movement.WALK, i, 40, 0))
                     .toList();
-            controller.follow(new NavigationPlan(mob.getPosition(), new Vec(31.5, 40, 12.5),
-                    mob.getBoundingBox(), BuiltinNavigationProfiles.forEntity(mob), status, nodes, 0, 0, List.of()));
+            controller.follow(new NavigationPlan(mob.getPosition(), new Vec(31.5, 40, 12.5), mob.getBoundingBox(), NavigationProfile.of(mob),
+                new PathResult(status, nodes, 0, 0, List.of(), status == PathStatus.FOUND ? PathStop.REACHED : PathStop.NOT_SEARCHED)));
             mob.teleport(new Pos(0.5, 40, 8.5)).join();
             int initial = controller.generation();
             controller.onBlockChanged(new Vec(x, 40, z));
@@ -132,13 +132,11 @@ class WorldBoundaryE2ETest {
         EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
         mob.setBoundingBox(width, height, width);
         try (NavigationSystem navigation = NavigationSystem.create()) {
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             Vec target = new Vec(12.5, 40, 0.5);
-            controller.follow(new NavigationPlan(mob.getPosition(), target, mob.getBoundingBox(),
-                    BuiltinNavigationProfiles.forEntity(mob), PathStatus.FOUND,
-                    List.of(new PathNode(0.5, 40, 0.5, PathNode.Movement.WALK, 0, 40, 0),
-                            new PathNode(12.5, 40, 0.5, PathNode.Movement.WALK, 12, 40, 0)),
-                    0, 0, List.of()));
+            controller.follow(new NavigationPlan(mob.getPosition(), target, mob.getBoundingBox(), NavigationProfile.of(mob),
+                new PathResult(PathStatus.FOUND, List.of(new PathNode(0.5, 40, 0.5, PathNode.Movement.WALK, 0, 40, 0),
+                            new PathNode(12.5, 40, 0.5, PathNode.Movement.WALK, 12, 40, 0)), 0, 0, List.of(), PathStop.REACHED)));
             int initial = controller.generation();
             navigation.notifyBlockChanged(instance, new Vec(10, 42, 5));
             controller.tick();
@@ -172,13 +170,12 @@ class WorldBoundaryE2ETest {
         mob.setBoundingBox(width, 1.9, width);
         try (NavigationSystem navigation = NavigationSystem.create()) {
             navigation.watchBlockChanges(instance);
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             PathNode end = new PathNode(endX + 0.5, 40, endZ + 0.5, PathNode.Movement.WALK,
                     endX, 40, endZ);
-            controller.follow(new NavigationPlan(start, end.asVec(), mob.getBoundingBox(),
-                    BuiltinNavigationProfiles.forEntity(mob), PathStatus.FOUND,
-                    List.of(new PathNode(start.x(), start.y(), start.z(), PathNode.Movement.WALK,
-                            0, 40, 0), end), 0, 0, List.of()));
+            controller.follow(new NavigationPlan(start, end.asVec(), mob.getBoundingBox(), NavigationProfile.of(mob),
+                new PathResult(PathStatus.FOUND, List.of(new PathNode(start.x(), start.y(), start.z(), PathNode.Movement.WALK,
+                            0, 40, 0), end), 0, 0, List.of(), PathStop.REACHED)));
             int before = controller.generation();
             instance.setBlock(editX, 40, editZ, Block.STONE);
             controller.tick();
@@ -197,19 +194,19 @@ class WorldBoundaryE2ETest {
         env.tick();
         Vec beyondLoaded = new Vec(40.5, 40, 8.5);
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
-            PathResult direct = navigation.submit(NavigationRequest.builder(
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
+            NavigationPlan direct = navigation.plan(NavigationRequest.builder(
                             instance, mob.getPosition(), beyondLoaded,
                             mob.getBoundingBox(),
-                            BuiltinNavigationProfiles.forEntity(mob)).build())
+                            NavigationProfile.of(mob)).build())
                     .get(10, TimeUnit.SECONDS);
             assertEquals(PathStatus.PARTIAL, direct.status(),
                     "a search reaching unloaded chunks ends short of them");
             assertEquals(PathStop.TERRAIN_UNLOADED, direct.stop(),
                     "unloaded terrain is not proof the target is unreachable");
 
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(beyondLoaded);
             for (int i = 0; i < 200; i++) {
                 controller.tick();
@@ -219,7 +216,7 @@ class WorldBoundaryE2ETest {
             assertTrue(mob.getPosition().x() > 14,
                     "the mob walked to the edge of loaded terrain, at "
                             + mob.getPosition());
-            assertEquals(0, navigation.metricsSnapshot().searches().failed(),
+            assertEquals(0, navigation.metrics().searches().failed(),
                     "no search threw");
             assertTrue(controller.targetUnreachable());
             assertEquals(PathStop.TERRAIN_UNLOADED, controller.routeStop(),
@@ -251,10 +248,10 @@ class WorldBoundaryE2ETest {
                 new Pos(0.5, 40, 0.5));
         env.tick();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.watchBlockChanges(second);
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Vec(12.5, 40, 0.5));
             TestWorlds.awaitRoute(env, controller);
             int before = controller.generation();
@@ -281,14 +278,14 @@ class WorldBoundaryE2ETest {
         env.tick();
 
         List<Thread> replanThreads = new CopyOnWriteArrayList<>();
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
             navigation.eventNode().addListener(RouteReplanEvent.class, e -> {
                 if (e.reason() == RouteReplanEvent.Reason.BLOCK_CHANGE) {
                     replanThreads.add(Thread.currentThread());
                 }
             });
-            EntityNavigationController controller = navigation.controller(mob);
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Vec(12.5, 40, 0.5));
             TestWorlds.awaitRoute(env, controller);
 

@@ -1,10 +1,9 @@
 package ca.atlasengine.pathfinding.metrics;
 
 import ca.atlasengine.pathfinding.NavigationState;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
-import ca.atlasengine.pathfinding.metrics.LatencyDistribution;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
+import ca.atlasengine.pathfinding.SharedMeshSource;
+import ca.atlasengine.pathfinding.internal.metrics.LatencyBuckets;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CountDownLatch;
@@ -27,8 +26,8 @@ class NavigationMetricsTest {
         assertEquals(0, snapshot.searches().inFlight());
         assertEquals(0, snapshot.latency().count());
         assertEquals(0, snapshot.latency().p99Micros());
-        assertEquals(0, snapshot.adaptiveSources().total());
-        assertEquals(0.0, snapshot.adaptiveSources().sharedHitRate());
+        assertEquals(0, snapshot.sharedMesh().total());
+        assertEquals(0.0, snapshot.sharedMesh().sharedHitRate());
         assertEquals(0.0, snapshot.controllerOutcomes().stallRate());
         assertEquals(0.0, snapshot.controllerOutcomes().travelStallRate());
         assertEquals(0, snapshot.stalePlans());
@@ -56,7 +55,7 @@ class NavigationMetricsTest {
         assertEquals(1, counts.completed());
         assertEquals(1, counts.failed());
         assertEquals(1, counts.cancelled());
-        assertEquals(1, counts.rejected());
+        assertEquals(1, counts.shed());
         assertEquals(1, counts.superseded());
         assertEquals(5, counts.terminated());
         assertEquals(0, counts.inFlight());
@@ -119,13 +118,13 @@ class NavigationMetricsTest {
 
     @Test
     void bucketsCoverEveryMagnitudeAndSaturateInsteadOfOverflowing() {
-        assertEquals(0, LatencyDistribution.bucketOf(0));
-        assertEquals(1, LatencyDistribution.bucketOf(1));
-        assertEquals(2, LatencyDistribution.bucketOf(2));
-        assertEquals(2, LatencyDistribution.bucketOf(3));
-        assertEquals(3, LatencyDistribution.bucketOf(4));
+        assertEquals(0, LatencyBuckets.bucketOf(0));
+        assertEquals(1, LatencyBuckets.bucketOf(1));
+        assertEquals(2, LatencyBuckets.bucketOf(2));
+        assertEquals(2, LatencyBuckets.bucketOf(3));
+        assertEquals(3, LatencyBuckets.bucketOf(4));
         assertEquals(LatencyDistribution.BUCKETS - 1,
-                LatencyDistribution.bucketOf(Long.MAX_VALUE));
+                LatencyBuckets.bucketOf(Long.MAX_VALUE));
         assertEquals(0, LatencyDistribution.bucketUpperBoundMicros(0));
         assertEquals(3, LatencyDistribution.bucketUpperBoundMicros(2));
         assertEquals(Long.MAX_VALUE, LatencyDistribution.bucketUpperBoundMicros(
@@ -158,8 +157,8 @@ class NavigationMetricsTest {
                 SharedMeshSource.PARITY_CERTIFICATION_SEARCH);
         metrics.adaptiveDispatch(SharedMeshSource.UNTRACKED_FALLBACK);
 
-        NavigationMetricsSnapshot.AdaptiveSourceCounts sources =
-                metrics.snapshot().adaptiveSources();
+        NavigationMetricsSnapshot.SharedMeshCounts sources =
+                metrics.snapshot().sharedMesh();
         assertEquals(1, sources.individualSearch());
         assertEquals(2, sources.sharedTargetField());
         assertEquals(1, sources.parityCertificationSearch());
@@ -337,7 +336,7 @@ class NavigationMetricsTest {
         assertEquals(expected, last.searches().submitted());
         assertEquals(expected, last.searches().completed());
         assertEquals(expected, last.latency().count());
-        assertEquals(expected, last.adaptiveSources().sharedTargetField());
+        assertEquals(expected, last.sharedMesh().sharedTargetField());
         assertEquals(expected, last.controllerOutcomes().completed());
         assertTrue(last.searches().submitted()
                 >= first.searches().submitted());

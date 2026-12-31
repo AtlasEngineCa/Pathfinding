@@ -3,12 +3,14 @@ package ca.atlasengine.pathfinding.internal.search;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
 import ca.atlasengine.pathfinding.internal.Footprint;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.influence.Influences;
+import ca.atlasengine.pathfinding.internal.terrain.MemoizedTerrainClassification;
+import ca.atlasengine.pathfinding.internal.terrain.OpenedBlocks;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.search.EntityTraversalState;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
@@ -61,8 +63,8 @@ class GroundNodeEvaluator extends NodeEvaluator {
     final BoundingBox box;
     final int width, depth;
     final GroundHazards hazards;
-    final MobTraversalProfile profile;
-    final GroundCapabilities capabilities;
+    final NavigationProfile profile;
+    final NavigationProfile capabilities;
     final List<NavigationInfluence> influences;
     final EntityTraversalState entityState;
     final SearchControl control;
@@ -83,16 +85,16 @@ class GroundNodeEvaluator extends NodeEvaluator {
     private int expandingStepHeight;
     private int lastExaminedNeighbors;
 
-    GroundNodeEvaluator(NavigationRequest request, MobTraversalProfile profile, SearchControl control) {
+    GroundNodeEvaluator(NavigationRequest request, NavigationProfile profile, SearchControl control) {
         this.blocks = request.blocks();
-        this.profile = profile.withMemoizedClassification();
-        this.collisionBlocks = this.profile.collisionView(blocks);
+        this.profile = MemoizedTerrainClassification.memoizing(profile);
+        this.collisionBlocks = OpenedBlocks.forClearance(this.profile, blocks);
         this.startPosition = request.start();
         this.box = request.boundingBox();
         this.width = Footprint.width(box);
         this.depth = Footprint.depth(box);
-        this.capabilities = request.profile().groundCapabilities();
-        this.influences = NavigationInfluence.forSearch(request.influences());
+        this.capabilities = request.profile();
+        this.influences = Influences.forSearch(request.influences());
         this.entityState = request.entityState();
         this.minY = entityState.minBuildHeight();
         this.maxY = entityState.maxBuildHeight();
@@ -182,7 +184,7 @@ class GroundNodeEvaluator extends NodeEvaluator {
     int currentStepHeight() {
         if (expandingStepHeight < 0) {
             boolean canRise = expanding.type != TerrainType.STICKY_HONEY
-                    && profile.malus(type(expanding.x, expanding.y + 1, expanding.z)) >= 0;
+                    && profile.terrainCost(type(expanding.x, expanding.y + 1, expanding.z)) >= 0;
             expandingStepHeight = canRise ? maxStepHeight : 0;
         }
         return expandingStepHeight;
@@ -285,7 +287,7 @@ class GroundNodeEvaluator extends NodeEvaluator {
         }
         TerrainType type = type(node);
         node.type = type;
-        double malus = profile.malus(type);
+        double malus = profile.terrainCost(type);
         if (malus >= 0 && !influences.isEmpty()) {
             if (Double.isNaN(node.influencedGroundMalus)) {
                 node.influencedGroundMalus = groundInfluenceCost(node, malus);

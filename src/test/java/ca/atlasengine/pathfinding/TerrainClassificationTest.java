@@ -1,12 +1,9 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshCoordinator;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.terrain.MemoizedTerrainClassification;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
@@ -14,12 +11,11 @@ import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -49,7 +45,7 @@ class TerrainClassificationTest {
     void aNamedBlockRoutesUnderTheTypeItWasNamed() {
         TestWorld world = corridorPavedWith(CUSTOM);
 
-        PathResult baseline = walk(world, MobTraversalProfile.DEFAULT);
+        PathResult baseline = walk(world, NavigationProfile.DEFAULT);
         PathResult named = walk(world, naming(CUSTOM, TerrainType.DAMAGING));
 
         assertTrue(baseline.found(), baseline::toString);
@@ -65,8 +61,8 @@ class TerrainClassificationTest {
     @Test
     void aNamedTypeIsPricedByTheTableThatAlreadyPricesIt() {
         TestWorld world = corridorPavedWith(CUSTOM);
-        MobTraversalProfile tolerant = MobTraversalProfile.builder("tolerant")
-                .malus(TerrainType.DAMAGING, 0)
+        NavigationProfile tolerant = NavigationProfile.builder()
+                .terrainCost(TerrainType.DAMAGING, 0)
                 .classification(block -> block.compare(CUSTOM)
                         ? TerrainType.DAMAGING : null)
                 .build();
@@ -84,12 +80,11 @@ class TerrainClassificationTest {
     @Test
     void aHookThatDeclinesEverythingLeavesEveryRouteExactlyAsItWas() {
         TestWorld world = corridorPavedWith(Block.STONE);
-        MobTraversalProfile declining = MobTraversalProfile.builder("default")
-                .from(MobTraversalProfile.DEFAULT)
+        NavigationProfile declining = NavigationProfile.DEFAULT.toBuilder()
                 .classification(block -> null)
                 .build();
 
-        PathResult baseline = walk(world, MobTraversalProfile.DEFAULT);
+        PathResult baseline = walk(world, NavigationProfile.DEFAULT);
         PathResult hooked = walk(world, declining);
 
         assertEquals(baseline.status(), hooked.status());
@@ -102,10 +97,10 @@ class TerrainClassificationTest {
     @Test
     void theDefaultProfileCarriesTheDecliningConstant() {
         assertSame(TerrainClassification.NONE,
-                MobTraversalProfile.DEFAULT.classification());
+                NavigationProfile.DEFAULT.classification());
         assertNull(TerrainClassification.NONE.classify(Block.STONE));
-        assertSame(MobTraversalProfile.DEFAULT,
-                MobTraversalProfile.DEFAULT.withMemoizedClassification(),
+        assertSame(NavigationProfile.DEFAULT,
+                MemoizedTerrainClassification.memoizing(NavigationProfile.DEFAULT),
                 "a profile without a hook keeps the identical code path");
     }
 
@@ -114,7 +109,7 @@ class TerrainClassificationTest {
         TestWorld world = new TestWorld().set(0, 0, 0, CUSTOM);
 
         assertEquals(TerrainType.WALKABLE, TerrainClassifier.classifyAnchored(
-                world, 0, 1, 0, NARROW, MobTraversalProfile.DEFAULT));
+                world, 0, 1, 0, NARROW, NavigationProfile.DEFAULT));
         assertEquals(TerrainType.DAMAGING, TerrainClassifier.classifyAnchored(
                 world, 0, 1, 0, NARROW, naming(CUSTOM, TerrainType.DAMAGING)));
         assertEquals(TerrainType.FENCE, TerrainClassifier.classifyAnchored(
@@ -139,14 +134,14 @@ class TerrainClassificationTest {
         TestWorld world = new TestWorld()
                 .set(0, 0, 0, Block.STONE)
                 .set(3, 0, 0, CUSTOM);
-        GroundCapabilities jumping = GroundCapabilities.STANDARD
-                .withPlatformJump(PlatformJumpCapabilities.builder()
+        NavigationProfile jumping = NavigationProfile.DEFAULT
+                .toBuilder().platformJump(PlatformJumpCapabilities.builder()
                         .maxHorizontalDistance(3)
                         .apexClearance(1)
-                        .build());
+                        .build()).build();
 
         PathResult baseline = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(3.5, 1, 0.5),
-                NARROW, MobTraversalProfile.DEFAULT, 48, 8, jumping, SearchControl.NONE);
+                NARROW, NavigationProfile.DEFAULT, 48, 8, jumping, SearchControl.NONE);
         PathResult named = GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(3.5, 1, 0.5),
                 NARROW, naming(CUSTOM, TerrainType.DAMAGING), 48, 8, jumping, SearchControl.NONE);
 
@@ -171,7 +166,7 @@ class TerrainClassificationTest {
         }
         tunnel.set(4, 0, 0, CUSTOM).set(4, 1, 0, CUSTOM);
 
-        PathResult plugged = fly(tunnel, MobTraversalProfile.DEFAULT);
+        PathResult plugged = fly(tunnel, NavigationProfile.DEFAULT);
         PathResult named = fly(tunnel, naming(CUSTOM, TerrainType.OPEN));
 
         assertFalse(plugged.found(), plugged::toString);
@@ -192,7 +187,7 @@ class TerrainClassificationTest {
             for (int z = -1; z <= 1; z++) pool.set(4, y, z, CUSTOM);
         }
 
-        assertFalse(swim(pool, MobTraversalProfile.DEFAULT).found(),
+        assertFalse(swim(pool, NavigationProfile.DEFAULT).found(),
                 "an unnamed wool wall dams the channel");
         PathResult named = swim(pool, naming(CUSTOM, TerrainType.WATER));
 
@@ -210,7 +205,7 @@ class TerrainClassificationTest {
     void oneSearchAsksAHookOnceForEachDistinctBlockState() {
         TestWorld world = corridorPavedWith(CUSTOM);
         List<Block> asked = new ArrayList<>();
-        MobTraversalProfile flipping = MobTraversalProfile.builder("flipping")
+        NavigationProfile flipping = NavigationProfile.builder()
                 .classification(block -> {
                     asked.add(block);
                     return asked.size() % 2 == 0 ? TerrainType.DAMAGING : null;
@@ -233,8 +228,8 @@ class TerrainClassificationTest {
     @Test
     void aSharedHookedProfileIsSafeAcrossConcurrentSearches() {
         TestWorld world = corridorPavedWith(CUSTOM);
-        MobTraversalProfile shared = MobTraversalProfile.builder("shared")
-                .malus(TerrainType.DAMAGING, 4)
+        NavigationProfile shared = NavigationProfile.builder()
+                .terrainCost(TerrainType.DAMAGING, 4)
                 .classification(block ->
                         block.compare(CUSTOM) ? TerrainType.DAMAGING : null)
                 .build();
@@ -253,10 +248,9 @@ class TerrainClassificationTest {
     @Test
     void aBuilderCarriesTheHookThroughEveryDerivedProfile() {
         TerrainClassification hook = block -> null;
-        MobTraversalProfile base = MobTraversalProfile.builder("base")
+        NavigationProfile base = NavigationProfile.builder()
                 .classification(hook).build();
-        MobTraversalProfile derived = MobTraversalProfile.builder("derived")
-                .from(base).malus(TerrainType.WATER, 0).build();
+        NavigationProfile derived = base.toBuilder().terrainCost(TerrainType.WATER, 0).build();
 
         assertSame(hook, base.classification());
         assertSame(hook, derived.classification(),
@@ -267,28 +261,24 @@ class TerrainClassificationTest {
     @Test
     void requestModifiersPreserveTheHook() {
         TerrainClassification hook = block -> null;
-        NavigationProfile profile = ground().withMobProfile(
-                MobTraversalProfile.builder("modified")
-                        .from(MobTraversalProfile.DEFAULT)
-                        .classification(hook).build());
+        NavigationProfile profile = ground().toBuilder().classification(hook).build();
 
         NavigationProfile modified = NavigationModifiers.builder()
                 .terrainCost(TerrainType.WATER, 0).canFloat(true).build()
                 .applyTo(profile);
 
-        assertSame(hook, modified.mobProfile().classification());
+        assertSame(hook, modified.classification());
     }
 
     @Test
     void profilesWithDifferentHooksNeverCompareEqual() {
         assertNotEquals(
-                MobTraversalProfile.builder("m").classification(b -> null).build(),
-                MobTraversalProfile.builder("m").classification(b -> null).build(),
+                NavigationProfile.builder().classification(b -> null).build(),
+                NavigationProfile.builder().classification(b -> null).build(),
                 "two lambdas are two classes, so neither can inherit the "
                         + "other's plan");
-        assertNotEquals(MobTraversalProfile.DEFAULT,
-                MobTraversalProfile.builder("default")
-                        .from(MobTraversalProfile.DEFAULT)
+        assertNotEquals(NavigationProfile.DEFAULT,
+                NavigationProfile.DEFAULT.toBuilder()
                         .classification(b -> null).build());
     }
 
@@ -296,11 +286,11 @@ class TerrainClassificationTest {
     void oneHookInstanceSharedByTwoProfilesComparesEqual() {
         TerrainClassification hook = block -> null;
 
-        assertEquals(MobTraversalProfile.builder("m").classification(hook).build(),
-                MobTraversalProfile.builder("m").classification(hook).build());
+        assertEquals(NavigationProfile.builder().classification(hook).build(),
+                NavigationProfile.builder().classification(hook).build());
         assertEquals(
-                MobTraversalProfile.builder("m").classification(hook).build().hashCode(),
-                MobTraversalProfile.builder("m").classification(hook).build().hashCode());
+                NavigationProfile.builder().classification(hook).build().hashCode(),
+                NavigationProfile.builder().classification(hook).build().hashCode());
     }
 
     @Test
@@ -365,40 +355,38 @@ class TerrainClassificationTest {
         return world;
     }
 
-    private PathResult walk(TestWorld world, MobTraversalProfile profile) {
+    private PathResult walk(TestWorld world, NavigationProfile profile) {
         return GroundSearches.find(world, new Pos(0.5, 1, 0.5), new Pos(8.5, 1, 0.5), NARROW,
-                profile, 64, 8, GroundCapabilities.STANDARD, SearchControl.NONE);
+                profile, 64, 8, NavigationProfile.DEFAULT, SearchControl.NONE);
     }
 
-    private static PathResult fly(TestWorld world, MobTraversalProfile mob) {
+    private static PathResult fly(TestWorld world, NavigationProfile mob) {
         return new EntityPathfinder().findPath(NavigationRequest.builder(world,
                         new Vec(0.5, 0.5, 0.5), new Vec(8.5, 0.5, 0.5),
                         new BoundingBox(0.6, 0.6, 0.6),
-                        NavigationProfile.builder(NavigationMode.FLYING, mob,
-                                GroundCapabilities.STANDARD).build())
+                        mob.toBuilder().mode(NavigationMode.FLYING).build())
                 .maxPathLength(32).maxVisitedMultiplier(8).build(),
                 SearchControl.NONE);
     }
 
-    private static PathResult swim(TestWorld world, MobTraversalProfile mob) {
+    private static PathResult swim(TestWorld world, NavigationProfile mob) {
         return new EntityPathfinder().findPath(NavigationRequest.builder(world,
                         new Vec(0.5, 1.5, 0.5), new Vec(8.5, 1.5, 0.5),
                         new BoundingBox(0.6, 0.6, 0.6),
-                        NavigationProfile.builder(NavigationMode.WATER, mob,
-                                GroundCapabilities.STANDARD).build())
+                        mob.toBuilder().mode(NavigationMode.WATER).build())
                 .maxPathLength(32).maxVisitedMultiplier(8).build(),
                 SearchControl.NONE);
     }
 
-    private static MobTraversalProfile naming(Block block, TerrainType type) {
-        return MobTraversalProfile.builder("naming")
+    private static NavigationProfile naming(Block block, TerrainType type) {
+        return NavigationProfile.builder()
                 .classification(candidate -> candidate.compare(block) ? type : null)
                 .build();
     }
 
-    private static MobTraversalProfile profileWith(
+    private static NavigationProfile profileWith(
             TerrainClassification classification) {
-        return MobTraversalProfile.builder("modded")
+        return NavigationProfile.builder()
                 .classification(classification).build();
     }
 
@@ -430,7 +418,7 @@ class TerrainClassificationTest {
     }
 
     private static NavigationProfile ground() {
-        return BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+        return NavigationProfile.of(EntityType.ZOMBIE);
     }
 
     private static SharedMeshSource promoteThirdActor(
@@ -458,10 +446,8 @@ class TerrainClassificationTest {
 
     private static NavigationRequest classified(
             TestWorld world, TerrainClassification classification) {
-        NavigationProfile profile = ground().withMobProfile(
-                MobTraversalProfile.builder("modded")
-                        .from(ground().mobProfile())
-                        .classification(classification).build());
+        NavigationProfile profile = ground().toBuilder()
+                        .classification(classification).build();
         return NavigationRequest.builder(world, new Pos(1.5, 1, 1.5),
                         new Pos(10.5, 1, 1.5), NARROW, profile)
                 .maxPathLength(128).nodeSearchRange(128).build();
@@ -471,15 +457,12 @@ class TerrainClassificationTest {
             NavigationRequest request) {
         Pos start = request.start().asPos();
         Pos target = request.target().asPos();
-        return CompletableFuture.completedFuture(new NavigationPlan(
-                start, target, request.boundingBox(), request.profile(),
-                PathStatus.FOUND,
-                List.of(new PathNode(start.x(), start.y(), start.z(),
+        return CompletableFuture.completedFuture(new NavigationPlan(start, target, request.boundingBox(), request.profile(),
+                new PathResult(PathStatus.FOUND, List.of(new PathNode(start.x(), start.y(), start.z(),
                                 PathNode.Movement.WALK, start.blockX(),
                                 start.blockY(), start.blockZ()),
                         new PathNode(target.x(), target.y(), target.z(),
                                 PathNode.Movement.WALK, target.blockX(),
-                                target.blockY(), target.blockZ())),
-                2, 8, List.of()));
+                                target.blockY(), target.blockZ())), 2, 8, List.of(), PathStop.REACHED)));
     }
 }

@@ -2,7 +2,6 @@ module ca.atlasengine.pathfinding {
     requires transitive net.minestom.server;
 
     exports ca.atlasengine.pathfinding;
-    exports ca.atlasengine.pathfinding.adaptive;
     exports ca.atlasengine.pathfinding.event;
     exports ca.atlasengine.pathfinding.influence;
     exports ca.atlasengine.pathfinding.profile;

@@ -3,11 +3,9 @@ package ca.atlasengine.pathfinding.event;
 import ca.atlasengine.pathfinding.EntityNavigationController;
 
 /**
- * A replan was shed by backpressure rather than searched.
- *
- * <p>Routine when the system is saturated: the entity keeps the route it
- * already has and retries after the configured backoff. A sustained rate here
- * means the worker pool is undersized, not that navigation failed.</p>
+ * A search was turned away because the queue was full. The mob keeps the path
+ * it has and asks again. A steady stream of these means the system needs more
+ * {@link ca.atlasengine.pathfinding.NavigationConfig.Builder#parallelism workers}.
  */
 public final class PathShedEvent extends EntityNavigationEvent {
     private final int retryTick;
@@ -17,7 +15,7 @@ public final class PathShedEvent extends EntityNavigationEvent {
         this.retryTick = retryTick;
     }
 
-    /** The controller tick at which this entity may submit again. */
+    /** The controller's own tick count at which it asks again. */
     public int retryTick() {
         return retryTick;
     }

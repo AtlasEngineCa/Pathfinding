@@ -1,15 +1,13 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.NavigationPlan;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshHandle;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshPolicy;
-import ca.atlasengine.pathfinding.adaptive.SharedMeshSource;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshCoordinator;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshHandle;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -63,7 +61,7 @@ public class AdaptiveNavigationBenchmark {
         final PathfindingBenchmark.World world =
                 PathfindingBenchmark.World.flat(-2, 260, -2, 2);
         final NavigationProfile profile =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         final BoundingBox box = new BoundingBox(0.8, 1.8, 0.8);
         final NavigationRequest request = NavigationRequest.builder(
                         world, new Pos(0.5, 1, 0.5),
@@ -103,9 +101,8 @@ public class AdaptiveNavigationBenchmark {
                 nodes.add(new PathNode(x + 0.5, 1, 0.5,
                         PathNode.Movement.WALK, x, 1, 0));
             }
-            return new NavigationPlan(
-                    request.start(), request.target(), box, profile,
-                    PathStatus.FOUND, nodes, nodes.size(), nodes.size() * 8, List.of());
+            return new NavigationPlan(request.start(), request.target(), box, profile,
+                new PathResult(PathStatus.FOUND, nodes, nodes.size(), nodes.size() * 8, List.of(), PathStop.REACHED));
         }
     }
 }

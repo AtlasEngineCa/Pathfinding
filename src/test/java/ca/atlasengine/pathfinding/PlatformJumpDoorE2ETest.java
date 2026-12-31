@@ -2,12 +2,10 @@ package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.internal.movement.MovementContext;
 import ca.atlasengine.pathfinding.internal.movement.PlatformJumpMovementExecutor;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
@@ -175,15 +173,12 @@ class PlatformJumpDoorE2ETest {
 
     private static NavigationProfile jumper(
             BlockManipulationCapabilities capabilities) {
-        NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile base = NavigationProfile.of(
                 EntityType.ZOMBIE);
-        return base.withMobProfile(MobTraversalProfile.builder("opener")
-                        .from(base.mobProfile())
+        return base.toBuilder()
                         .blockManipulation(capabilities)
-                        .build())
-                .withGroundCapabilities(base.groundCapabilities()
-                        .withPlatformJump(
-                                PlatformJumpCapabilities.acrossGaps(2)));
+                .platformJump(PlatformJumpCapabilities.acrossGaps(2))
+                .build();
     }
 
     /** A one-cell lane walled in z, cut by a gap the mob has to jump. */
@@ -286,12 +281,10 @@ class PlatformJumpDoorE2ETest {
         @Override
         public NavigationProfile profile() {
             NavigationProfile profile = openingJumper();
-            return opens ? profile : profile.withMobProfile(
-                    MobTraversalProfile.builder("plain")
-                            .from(profile.mobProfile())
+            return opens ? profile : profile.toBuilder()
                             .blockManipulation(
                                     BlockManipulationCapabilities.DISABLED)
-                            .build());
+                            .build();
         }
 
         @Override

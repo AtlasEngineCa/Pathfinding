@@ -7,14 +7,7 @@ import ca.atlasengine.pathfinding.result.PathStop;
 
 import java.util.List;
 
-/**
- * A search landed and the controller adopted its route.
- *
- * <p>Announced when the route is taken up, not when the worker finished, so a
- * listener runs on the tick thread and sees the route the follower will walk.
- * A shed request is not a result and is announced by {@link PathShedEvent}
- * instead.</p>
- */
+/** The controller took up a new path. */
 public final class PathComputedEvent extends EntityNavigationEvent {
     private final PathStatus status;
     private final PathStop stop;
@@ -31,17 +24,17 @@ public final class PathComputedEvent extends EntityNavigationEvent {
         this.nodes = List.copyOf(nodes);
     }
 
-    /** What the search produced. */
+    /** Whether the path reaches the target. */
     public PathStatus status() {
         return status;
     }
 
-    /** Why the search ended, which separates unreachable from out-of-budget. */
+    /** Why the search ended. */
     public PathStop stop() {
         return stop;
     }
 
-    /** The adopted route. Immutable. */
+    /** The path. */
     public List<PathNode> nodes() {
         return nodes;
     }

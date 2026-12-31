@@ -3,9 +3,8 @@ package ca.atlasengine.pathfinding;
 import ca.atlasengine.pathfinding.internal.JumpArc;
 import ca.atlasengine.pathfinding.internal.movement.BlockManipulator;
 import ca.atlasengine.pathfinding.internal.movement.ClimbMovementExecutor;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
 import ca.atlasengine.pathfinding.result.PathNode;
@@ -14,14 +13,11 @@ import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
 import ca.atlasengine.pathfinding.terrain.BlockManipulationCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.OpenableBlockFamily;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
-import net.minestom.server.entity.EntityType;
 import net.minestom.server.instance.block.Block;
 import org.junit.jupiter.api.Test;
 
@@ -176,7 +172,7 @@ class OpenableFootprintTest {
     private int follow(Planned planned, BoundingBox box,
                        OpenableBlockFamily family, Block openable,
                        String kind, List<String> refused) {
-        MobTraversalProfile profile = opener(family);
+        NavigationProfile profile = opener(family);
         BlockManipulator manipulator = new BlockManipulator();
         List<PathNode> nodes = planned.result.nodes();
         for (int index = 0; index < nodes.size(); index++) {
@@ -233,7 +229,7 @@ class OpenableFootprintTest {
         return new Planned(world, find(world,
                 wide ? new Pos(1.0, 1, 0.0) : new Pos(0.5, 1, 0.5),
                 wide ? new Pos(7.0, 1, 0.0) : new Pos(7.5, 1, 0.5),
-                box, openable, GroundCapabilities.STANDARD));
+                box, openable, NavigationProfile.DEFAULT));
     }
 
     /** Ladder backed to the south with the openable hung to its north. */
@@ -249,8 +245,8 @@ class OpenableFootprintTest {
     private Planned climb(TestWorld world, BoundingBox box) {
         return new Planned(world, find(world, new Pos(0.5, 1, -0.5),
                 new Pos(0.5, 8, -0.5), box, firstOpenable(world),
-                GroundCapabilities.STANDARD.withClimbables(
-                        ClimbableCapabilities.STANDARD)));
+                NavigationProfile.DEFAULT.toBuilder().climbables(
+                        ClimbableCapabilities.STANDARD).build()));
     }
 
     /**
@@ -272,36 +268,33 @@ class OpenableFootprintTest {
         return new Planned(world, find(world,
                 new Pos(center, 1, center),
                 new Pos(far + center, 1, center),
-                box, openable, GroundCapabilities.STANDARD.withPlatformJump(
+                box, openable, NavigationProfile.DEFAULT.toBuilder().platformJump(
                         PlatformJumpCapabilities.builder()
                                 .maxHorizontalDistance(8)
                                 .apexClearance(APEX)
-                                .build())));
+                                .build()).build()));
     }
 
     // -------------------------------------------------------------- helpers
 
     private PathResult find(TestWorld world, Pos start, Pos target,
                             BoundingBox box, Block openable,
-                            GroundCapabilities capabilities) {
-        NavigationProfile profile = BuiltinNavigationProfiles
-                .forEntityType(EntityType.ZOMBIE)
-                .withMobProfile(opener(
-                        BlockTraversalData.openableFamily(openable)))
-                .withGroundCapabilities(capabilities);
+                            NavigationProfile capabilities) {
+        NavigationProfile profile = GroundSearches.combine(
+                opener(BlockTraversalData.openableFamily(openable)), capabilities);
         return new EntityPathfinder().findPath(NavigationRequest.builder(
                         world, start, target, box, profile)
                 .maxPathLength(48).maxVisitedMultiplier(8).build(),
                 SearchControl.NONE);
     }
 
-    private static MobTraversalProfile opener(OpenableBlockFamily family) {
-        return MobTraversalProfile.builder("footprint")
+    private static NavigationProfile opener(OpenableBlockFamily family) {
+        return NavigationProfile.builder()
                 .blockManipulation(BlockManipulationCapabilities.of(family))
                 .build();
     }
 
-    private static MobTraversalProfile hatchOpener() {
+    private static NavigationProfile hatchOpener() {
         return opener(OpenableBlockFamily.TRAPDOOR);
     }
 

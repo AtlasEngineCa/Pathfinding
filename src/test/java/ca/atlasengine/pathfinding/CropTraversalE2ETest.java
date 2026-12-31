@@ -1,7 +1,7 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.TerrainClassifier;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainClassifier;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
@@ -63,9 +63,9 @@ class CropTraversalE2ETest {
                 new Pos(0.5, 41, 0.5));
         env.tick();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
-            EntityNavigationController controller = navigation.controller(mob);
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(11.5, 41, 0.5));
             walkUntilSettled(controller, env);
 
@@ -88,9 +88,9 @@ class CropTraversalE2ETest {
                 new Pos(4.5, 41, 0.5));
         env.tick();
 
-        try (NavigationSystem navigation = NavigationSystem.builder()
-                .parallelism(1).queueCapacity(8).build()) {
-            EntityNavigationController controller = navigation.controller(mob);
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
             controller.moveTo(new Pos(11.5, 41, 0.5));
             walkUntilSettled(controller, env);
 
@@ -111,10 +111,10 @@ class CropTraversalE2ETest {
             EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE,
                     new Pos(0.5, 41, 0.5));
             env.tick();
-            try (NavigationSystem navigation = NavigationSystem.builder()
-                    .parallelism(1).queueCapacity(8).build()) {
+            try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                    .parallelism(1).queueCapacity(8).build())) {
                 EntityNavigationController controller =
-                        navigation.controller(mob);
+                        navigation.controller(mob, TestWorlds.MANUAL);
                 controller.moveTo(new Pos(11.5, 41, 0.5));
                 long deadline =
                         System.nanoTime() + Duration.ofSeconds(10).toNanos();

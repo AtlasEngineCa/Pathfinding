@@ -13,9 +13,8 @@ import net.minestom.server.entity.EntityType;
 /**
  * A demo mob and the one controller that navigates it.
  *
- * <p>The controller is ticked from {@link #update(long)}, which Minestom runs
- * on the tick thread that owns this entity. Nothing else may call it: worker
- * threads only ever read the immutable request a controller submitted.</p>
+ * <p>The controller ticks by itself. All this class adds is particles along
+ * the path.</p>
  */
 public final class DemoMob extends EntityCreature implements AutoCloseable {
     private static final PathDebugRenderer DEBUG_PATH = new PathDebugRenderer();
@@ -52,17 +51,13 @@ public final class DemoMob extends EntityCreature implements AutoCloseable {
 
     @Override
     public void update(long time) {
-        if (controller != null) {
-            controller.tick();
-            DEBUG_PATH.render(controller);
-        }
+        if (controller != null) DEBUG_PATH.render(controller);
         super.update(time);
     }
 
-    /** Closes the controller and despawns the mob. The system outlives both. */
+    /** Despawns the mob, which closes its controller. */
     @Override
     public void close() {
-        if (controller != null) controller.close();
         remove();
     }
 }

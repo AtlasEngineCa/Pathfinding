@@ -2,7 +2,6 @@ package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.event.NavigationCompletedEvent;
 import ca.atlasengine.pathfinding.influence.NavigationInfluence;
-import ca.atlasengine.pathfinding.influence.ReturnRadiusInfluence;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.coordinate.Pos;
@@ -57,13 +56,13 @@ class RepeatedMoveToTest {
     @Test
     void changedRulesAreSearchedForAtOnceAndEqualOnesAreNot(Env env) {
         try (Field field = new Field(env)) {
-            field.run(3, () -> field.controller.moveTo(FAR, dryFeet(4)));
+            field.run(3, () -> field.controller.moveTo(FAR, MoveOptions.of(dryFeet(4))));
             long before = field.searches();
-            field.run(1, () -> field.controller.moveTo(FAR, dryFeet(4)));
+            field.run(1, () -> field.controller.moveTo(FAR, MoveOptions.of(dryFeet(4))));
             assertEquals(before, field.searches());
-            field.run(1, () -> field.controller.moveTo(FAR, dryFeet(5)));
+            field.run(1, () -> field.controller.moveTo(FAR, MoveOptions.of(dryFeet(5))));
             assertEquals(before + 1, field.searches());
-            List<NavigationInfluence> leash = List.of(new ReturnRadiusInfluence(START, START, 40));
+            MoveOptions leash = MoveOptions.of(NavigationInfluence.stayNear(START, 40, START));
             field.run(1, () -> field.controller.moveTo(FAR, leash));
             assertEquals(before + 2, field.searches());
         }
@@ -178,7 +177,7 @@ class RepeatedMoveToTest {
             }
             mob = spawn(START);
             for (int i = 0; i < 3; i++) env.tick();
-            controller = system.controller(mob);
+            controller = system.controller(mob, TestWorlds.MANUAL);
         }
 
         EntityCreature spawn(Pos position) {
@@ -197,13 +196,13 @@ class RepeatedMoveToTest {
         }
 
         long searches() {
-            return system.metricsSnapshot().searches().submitted();
+            return system.metrics().searches().submitted();
         }
 
         void run(int ticks, Runnable eachTick) {
             for (int i = 0; i < ticks; i++) {
                 eachTick.run();
-                while (system.activeSearches() + system.queuedSearches() > 0) Thread.onSpinWait();
+                while (system.metrics().queue().activeSearches() + system.metrics().queue().queuedSearches() > 0) Thread.onSpinWait();
                 controller.tick();
                 env.tick();
             }

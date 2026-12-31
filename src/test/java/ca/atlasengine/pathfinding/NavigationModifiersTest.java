@@ -1,6 +1,5 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
 import ca.atlasengine.pathfinding.profile.ClimbableCapabilities;
 import ca.atlasengine.pathfinding.profile.NavigationModifiers;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
@@ -24,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class NavigationModifiersTest {
     @Test
     void climbablePlanningIsRequestScopedAndLeavesBuiltinDefaultDisabled() {
-        NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile base = NavigationProfile.of(
                 EntityType.ZOMBIE);
         NavigationModifiers modifier = NavigationModifiers.builder()
                 .climbables(ClimbableCapabilities.STANDARD)
@@ -32,8 +31,8 @@ class NavigationModifiersTest {
 
         NavigationProfile climbing = modifier.applyTo(base);
 
-        assertFalse(base.groundCapabilities().climbables().enabled());
-        assertTrue(climbing.groundCapabilities().climbables().enabled());
+        assertFalse(base.climbables().enabled());
+        assertTrue(climbing.climbables().enabled());
         assertSame(base, NavigationModifiers.NONE.applyTo(base));
     }
 
@@ -49,7 +48,7 @@ class NavigationModifiersTest {
             world.set(x, 2, 1, Block.STONE);
         }
         for (int y = 1; y <= 6; y++) world.set(4, y, 0, Block.STONE);
-        NavigationProfile base = BuiltinNavigationProfiles.forEntityType(
+        NavigationProfile base = NavigationProfile.of(
                 EntityType.COPPER_GOLEM);
         NavigationProfile buried = NavigationModifiers.builder()
                 .pathToTargetsBelowSurface(true).build().applyTo(base);
@@ -82,21 +81,23 @@ class NavigationModifiersTest {
     void temporaryWaterPreferenceChangesOnlyTheModifiedRequest() {
         TestWorld world = wetLane();
         NavigationProfile base =
-                BuiltinNavigationProfiles.forEntityType(EntityType.SNIFFER);
+                NavigationProfile.of(EntityType.SNIFFER);
         NavigationRequest ordinary = request(world, base);
-        NavigationRequest following = ordinary.withModifiers(
+        NavigationRequest following = NavigationRequest.builder(ordinary.blocks(), ordinary.start(), ordinary.target(), ordinary.boundingBox(),
+
                 NavigationModifiers.builder()
                         .terrainCost(TerrainType.WATER, 0)
-                        .build());
+                        .build().applyTo(ordinary.profile())).maxPathLength(ordinary.maxPathLength())
+                .nodeSearchRange(ordinary.nodeSearchRange()).entityState(ordinary.entityState()).build();
 
         PathResult dryRoute = new EntityPathfinder()
                 .findPath(ordinary, SearchControl.NONE);
         PathResult wetRoute = new EntityPathfinder()
                 .findPath(following, SearchControl.NONE);
 
-        assertEquals(-1, base.mobProfile().malus(TerrainType.WATER));
-        assertEquals(-1, ordinary.profile().mobProfile().malus(TerrainType.WATER));
-        assertEquals(0, following.profile().mobProfile().malus(TerrainType.WATER));
+        assertEquals(-1, base.terrainCost(TerrainType.WATER));
+        assertEquals(-1, ordinary.profile().terrainCost(TerrainType.WATER));
+        assertEquals(0, following.profile().terrainCost(TerrainType.WATER));
         assertTrue(dryRoute.nodes().stream().anyMatch(node -> node.graphZ() != 0),
                 dryRoute::toString);
         assertTrue(wetRoute.nodes().stream().allMatch(node -> node.graphZ() == 0),
@@ -107,12 +108,14 @@ class NavigationModifiersTest {
     void temporaryDoorCapabilityOpensAPreviouslyBlockedRoute() {
         TestWorld world = doorCorridor();
         NavigationRequest ordinary = request(
-                world, BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE));
-        NavigationRequest doorBreaking = ordinary.withModifiers(
+                world, NavigationProfile.of(EntityType.ZOMBIE));
+        NavigationRequest doorBreaking = NavigationRequest.builder(ordinary.blocks(), ordinary.start(), ordinary.target(), ordinary.boundingBox(),
+
                 NavigationModifiers.builder()
                         .canOpenDoors(true)
                         .canPassDoors(true)
-                        .build());
+                        .build().applyTo(ordinary.profile())).maxPathLength(ordinary.maxPathLength())
+                .nodeSearchRange(ordinary.nodeSearchRange()).entityState(ordinary.entityState()).build();
 
         PathResult blocked = new EntityPathfinder()
                 .findPath(ordinary, SearchControl.NONE);
@@ -123,18 +126,20 @@ class NavigationModifiersTest {
         assertTrue(allowed.found(), allowed::toString);
         assertEquals(List.of(0, 1, 2, 3, 4, 5),
                 allowed.nodes().stream().map(PathNode::graphX).toList());
-        assertFalse(ordinary.profile().mobProfile().canOpenDoors());
+        assertFalse(ordinary.profile().canOpenDoors());
     }
 
     @Test
     void concurrentModifiedAndOrdinaryRequestsRemainIsolated() {
         TestWorld world = wetLane();
         NavigationRequest ordinary = request(
-                world, BuiltinNavigationProfiles.forEntityType(EntityType.SNIFFER));
-        NavigationRequest following = ordinary.withModifiers(
+                world, NavigationProfile.of(EntityType.SNIFFER));
+        NavigationRequest following = NavigationRequest.builder(ordinary.blocks(), ordinary.start(), ordinary.target(), ordinary.boundingBox(),
+
                 NavigationModifiers.builder()
                         .terrainCost(TerrainType.WATER, 0)
-                        .build());
+                        .build().applyTo(ordinary.profile())).maxPathLength(ordinary.maxPathLength())
+                .nodeSearchRange(ordinary.nodeSearchRange()).entityState(ordinary.entityState()).build();
 
         try (var service = new AsyncEntityPathfindingService(2, 8)) {
             var dryFuture = service.submit(ordinary);
@@ -146,8 +151,8 @@ class NavigationModifiersTest {
                     node -> node.graphZ() != 0));
             assertTrue(wetRoute.nodes().stream().allMatch(
                     node -> node.graphZ() == 0));
-            assertEquals(-1, ordinary.profile().mobProfile()
-                    .malus(TerrainType.WATER));
+            assertEquals(-1, ordinary.profile()
+                    .terrainCost(TerrainType.WATER));
         }
     }
 
@@ -167,15 +172,15 @@ class NavigationModifiersTest {
                 .platformJump(jump)
                 .build();
         NavigationProfile base =
-                BuiltinNavigationProfiles.forEntityType(EntityType.ZOMBIE);
+                NavigationProfile.of(EntityType.ZOMBIE);
         NavigationProfile modified = modifier.applyTo(base);
 
-        assertEquals(3, modified.mobProfile().malus(TerrainType.LAVA));
-        assertTrue(modified.mobProfile().canFloat());
+        assertEquals(3, modified.terrainCost(TerrainType.LAVA));
+        assertTrue(modified.canFloat());
         assertTrue(modified.avoidSun());
-        assertEquals(jump, modified.groundCapabilities().platformJump());
+        assertEquals(jump, modified.platformJump());
         assertEquals(PlatformJumpCapabilities.DISABLED,
-                base.groundCapabilities().platformJump());
+                base.platformJump());
         assertThrows(UnsupportedOperationException.class,
                 () -> modifier.terrainCosts().put(TerrainType.WATER, 4.0));
         assertThrows(IllegalArgumentException.class,

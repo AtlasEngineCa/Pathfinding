@@ -1,9 +1,8 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.adaptive.SharedMeshNavigation;
-import ca.atlasengine.pathfinding.influence.AreaInfluence;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
-import ca.atlasengine.pathfinding.influence.NavigationInfluence;
+import ca.atlasengine.pathfinding.internal.influence.AreaInfluence;
+import ca.atlasengine.pathfinding.internal.influence.Influences;
 import net.minestom.server.Tickable;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Area;
@@ -27,8 +26,7 @@ class AreaInfluenceTest {
 
     @Test
     void aSphereForbidsByDistanceRatherThanByCorner() {
-        AreaInfluence breath = AreaInfluence.forbidding(
-                Area.sphere(new BlockVec(0, 64, 0), 8), "dragon-breath");
+        AreaInfluence breath = new AreaInfluence(Area.sphere(new BlockVec(0, 64, 0), 8), true, 0);
 
         assertTrue(breath.evaluate(null, new Vec(0.5, 64.5, 0.5), BOX)
                 .blocked(), "the centre is inside");
@@ -42,9 +40,7 @@ class AreaInfluenceTest {
 
     @Test
     void aCostingAreaPricesRatherThanCloses() {
-        AreaInfluence swamp = AreaInfluence.costing(
-                Area.cuboid(new BlockVec(0, 64, 0), new BlockVec(4, 66, 4)),
-                6, "swamp");
+        AreaInfluence swamp = new AreaInfluence(Area.cuboid(new BlockVec(0, 64, 0), new BlockVec(4, 66, 4)), false, 6);
 
         InfluenceResult inside = swamp.evaluate(null, new Vec(2.5, 65.5, 2.5), BOX);
         assertEquals(6, inside.costDelta(), 1.0e-9);
@@ -55,18 +51,15 @@ class AreaInfluenceTest {
 
     @Test
     void equalAreasCompareEqualSoMobsCanShareARoute() {
-        AreaInfluence first = AreaInfluence.forbidding(
-                Area.sphere(new BlockVec(1, 2, 3), 5), "zone");
-        AreaInfluence same = AreaInfluence.forbidding(
-                Area.sphere(new BlockVec(1, 2, 3), 5), "zone");
-        AreaInfluence wider = AreaInfluence.forbidding(
-                Area.sphere(new BlockVec(1, 2, 3), 6), "zone");
+        AreaInfluence first = new AreaInfluence(Area.sphere(new BlockVec(1, 2, 3), 5), true, 0);
+        AreaInfluence same = new AreaInfluence(Area.sphere(new BlockVec(1, 2, 3), 5), true, 0);
+        AreaInfluence wider = new AreaInfluence(Area.sphere(new BlockVec(1, 2, 3), 6), true, 0);
 
         assertEquals(first, same, "the same region is the same influence");
         assertEquals(first.hashCode(), same.hashCode());
         assertNotEquals(first, wider);
         assertEquals(List.of(first),
-                NavigationInfluence.byDeclaredEquality(List.of(same)),
+                Influences.byDeclaredEquality(List.of(same)),
                 "declared equality carries through to mesh sharing");
     }
 
@@ -74,13 +67,11 @@ class AreaInfluenceTest {
     void invalidAreaInfluencesAreRejected() {
         Area area = Area.cuboid(new BlockVec(0, 0, 0), new BlockVec(1, 1, 1));
         assertThrows(IllegalArgumentException.class,
-                () -> new AreaInfluence(null, true, 0, "n"));
+                () -> new AreaInfluence(null, true, 0));
         assertThrows(IllegalArgumentException.class,
-                () -> new AreaInfluence(area, true, 0, null));
+                () -> new AreaInfluence(area, false, -1));
         assertThrows(IllegalArgumentException.class,
-                () -> new AreaInfluence(area, false, -1, "n"));
-        assertThrows(IllegalArgumentException.class,
-                () -> new AreaInfluence(area, false, Double.NaN, "n"));
+                () -> new AreaInfluence(area, false, Double.NaN));
     }
 
     @Test

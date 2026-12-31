@@ -1,11 +1,10 @@
 package ca.atlasengine.pathfinding.internal.search;
 
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.terrain.BlockTraversalData;
-import ca.atlasengine.pathfinding.terrain.TerrainCosts;
+import ca.atlasengine.pathfinding.internal.terrain.BlockTraversalData;
+import ca.atlasengine.pathfinding.internal.terrain.TerrainCosts;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
-import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.instance.block.Block;
 
@@ -43,13 +42,13 @@ final class GroundEdges {
 
     private final GroundNodeEvaluator evaluator;
     private final ClearanceProbe clearance;
-    private final GroundCapabilities capabilities;
+    private final NavigationProfile capabilities;
     private final BoundingBox box;
     private final double jumpHeight;
     private final boolean singleColumn;
     private final boolean floats;
 
-    GroundEdges(GroundNodeEvaluator evaluator, ClearanceProbe clearance, GroundCapabilities capabilities) {
+    GroundEdges(GroundNodeEvaluator evaluator, ClearanceProbe clearance, NavigationProfile capabilities) {
         this.evaluator = evaluator;
         this.clearance = clearance;
         this.capabilities = capabilities;
@@ -105,7 +104,7 @@ final class GroundEdges {
 
     /** The cell as-is, if the profile may occupy it and can get there. */
     private SearchNode directEntry(SearchNode cell, TerrainType targetType, TerrainType sourceType) {
-        if (evaluator.profile.malus(targetType) < 0) return null;
+        if (evaluator.profile.terrainCost(targetType) < 0) return null;
         SearchNode candidate = evaluator.accepted(cell);
         // Leaving a partial barrier is the one case a per-cell type cannot
         // answer, because the barrier is inside the cell being left.
@@ -260,7 +259,7 @@ final class GroundEdges {
             SearchNode cell = evaluator.node(x, currentY, z);
             TerrainType type = evaluator.type(cell);
             if (type == TerrainType.OPEN) continue;
-            if (evaluator.profile.malus(type) < 0) return blocked(x, currentY, z);
+            if (evaluator.profile.terrainCost(type) < 0) return blocked(x, currentY, z);
             if (unsupported(cell, type)) {
                 through = true;
                 continue;

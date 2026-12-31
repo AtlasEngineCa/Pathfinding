@@ -1,12 +1,11 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.search.EntityPathfinder;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import ca.atlasengine.pathfinding.search.SearchControl;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityType;
@@ -38,16 +37,15 @@ class OpenableSwingCorpusTest {
     @Test
     void aProfileThatOpensNothingRoutesExactlyAsItAlwaysDid() {
         assertEquals(EXPECTED_OPENS_NOTHING,
-                corpus(MobTraversalProfile.builder("corpus_shut").build()));
+                corpus(NavigationProfile.builder().build()));
     }
 
     @Test
     void aDoorOpenerOnlyChangesWhereItsOwnPanelStandsInTheWay() {
-        assertEquals(EXPECTED_OPENS_DOORS, corpus(MobTraversalProfile
-                .builder("corpus_doors").canOpenDoors(true).build()));
+        assertEquals(EXPECTED_OPENS_DOORS, corpus(NavigationProfile.builder().canOpenDoors(true).build()));
     }
 
-    private static List<String> corpus(MobTraversalProfile profile) {
+    private static List<String> corpus(NavigationProfile profile) {
         List<String> rows = new ArrayList<>();
         for (Map.Entry<String, TestWorld> world : worlds().entrySet()) {
             for (BoundingBox box : BOXES) {
@@ -59,13 +57,11 @@ class OpenableSwingCorpusTest {
     }
 
     private static String route(TestWorld world, BoundingBox box,
-                                MobTraversalProfile profile) {
+                                NavigationProfile profile) {
         PathResult result = new EntityPathfinder().findPath(
                 NavigationRequest.builder(world, new Pos(0.5, 1, 0.5),
                                 new Pos(6.5, 1, 0.5), box,
-                                BuiltinNavigationProfiles
-                                        .forEntityType(EntityType.ZOMBIE)
-                                        .withMobProfile(profile))
+                                GroundSearches.combine(profile, NavigationProfile.of(EntityType.ZOMBIE)))
                         .maxPathLength(32).maxVisitedMultiplier(8).build(),
                 SearchControl.NONE);
         StringBuilder builder = new StringBuilder(result.status().name());

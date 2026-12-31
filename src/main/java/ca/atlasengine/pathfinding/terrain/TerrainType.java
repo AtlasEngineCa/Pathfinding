@@ -1,83 +1,65 @@
 package ca.atlasengine.pathfinding.terrain;
 
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
+
 /**
- * What a navigation cell <em>is</em>.
- *
- * <p>A category carries no cost of its own. What a category costs is policy,
- * not identity: it varies by mob, by profile, and by request, so it lives in
- * {@link TerrainCosts} and is layered by {@link MobTraversalProfile}. Keeping
- * the two apart is what lets a profile override a cost without the category
- * needing an opinion, and keeps the defaults in one place to audit.</p>
- *
- * <p><strong>Declaration order is API.</strong> These constants are exported,
- * so their ordinals appear in consumer {@code EnumMap} iteration order, in
- * ordinal-indexed arrays, and in any numeric serialization. Add new categories
- * at the end and never reorder existing ones — the groupings below are
- * documentation only, and deliberately do not follow declaration order.</p>
- *
- * <p>Categories fall into nine roles: the impassable barrier; free space;
- * standing on something notable; fluids; hazards; openables and partial
- * barriers; rails; vegetation; and one size-dependent category. Each constant
- * notes its role.</p>
+ * What a position in the world is to a mob. What each one costs is up to the
+ * {@link NavigationProfile}; the costs named here are the defaults.
  */
 public enum TerrainType {
 
-    /** Barrier. No route through this cell for any profile. */
+    /** Solid. Closed. */
     BLOCKED,
-    /** Free space. Air with nothing standable beneath it. */
+    /** Air with nothing to stand on. Free. */
     OPEN,
-    /** Free space. Air over solid support: the ordinary ground-search cell. */
+    /** Ordinary ground. Free. */
     WALKABLE,
-    /** Openable. A closed openable this profile may swing and walk through. */
+    /** A closed door, trapdoor or gate this mob opens. Free. */
     WALKABLE_DOOR,
-    /** Openable. */
+    /** A trapdoor. Free. */
     TRAPDOOR,
-    /** Hazard. Refused underfoot because a mob sinks into it. */
+    /** Inside powder snow. Closed. */
     POWDER_SNOW,
-    /** Standing on. Supported by powder snow rather than sunk in it. */
+    /** On top of powder snow. Free. */
     ON_TOP_OF_POWDER_SNOW,
-    /** Partial barrier. Occupies only part of its cell. */
+    /** A fence, wall or closed gate. Closed. */
     FENCE,
-    /** Fluid. */
+    /** Lava. Closed. */
     LAVA,
-    /** Fluid. */
+    /** Water. Costs 8. */
     WATER,
-    /** Fluid. Water adjacent to a barrier. */
+    /** Ground beside water. Free. */
     WATER_BORDER,
-    /** Rail. */
+    /** A rail, for a mob that stands on one already. Free. */
     RAIL,
-    /** Rail. One a mob not already riding the network may not join. */
+    /** A rail, for any other mob. Closed. */
     UNPASSABLE_RAIL,
-    /** Hazard. Adjacent to fire or lava rather than in it. */
+    /** Beside fire. Costs 8. */
     FIRE_IN_NEIGHBOR,
-    /** Hazard. */
+    /** In fire, or on something as hot. Costs 16. */
     FIRE,
-    /** Hazard. Adjacent to a damaging block rather than in it. */
+    /** Beside something that hurts. Costs 8. */
     DAMAGING_IN_NEIGHBOR,
-    /** Hazard. */
+    /** Touching something that hurts, such as a cactus. Closed. */
     DAMAGING,
-    /** Openable. */
+    /** An open door. Free, unless the mob may not pass doors. */
     DOOR_OPEN,
-    /** Openable. Passable only by a profile that can open it. */
+    /** A closed door that opens by hand, for a mob that does not open it. Closed. */
     DOOR_WOOD_CLOSED,
-    /** Openable. Passable only by a profile that can open it. */
+    /** A closed iron door. Closed. */
     DOOR_IRON_CLOSED,
-    /** Fluid. Air directly above water, reached only by a breaching swimmer. */
+    /** The air just above water, for swimmers that leap out. Costs 4. */
     BREACH,
-    /** Vegetation. */
+    /** Leaves. Closed. */
     LEAVES,
-    /** Hazard. Holds a mob down, grounding its step budget. */
+    /** Honey. Costs 8. */
     STICKY_HONEY,
-    /** Vegetation. */
+    /** Cocoa pods. Free. */
     COCOA,
-    /** Hazard. Contact damage a mob routes around rather than eats. */
+    /** Hurts a little, so careful mobs price it. Free otherwise. */
     DAMAGE_CAUTIOUS,
-    /** Standing on. Supported by a trapdoor. */
+    /** On top of a trapdoor. Free. */
     ON_TOP_OF_TRAPDOOR,
-    /**
-     * Size-dependent. Assigned when a wide mob's footprint straddles a hazard
-     * its anchor cell does not. Caps the penalty so a large mob is discouraged
-     * from grazing danger without being walled off by its own width.
-     */
+    /** A mob wider than a block brushing past danger. Costs 4. */
     BIG_MOBS_CLOSE_TO_DANGER
 }

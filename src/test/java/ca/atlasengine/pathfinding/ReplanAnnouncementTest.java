@@ -1,11 +1,10 @@
 package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.event.NavigationEvent;
-import ca.atlasengine.pathfinding.event.RouteReplanEvent;
 import ca.atlasengine.pathfinding.event.RouteReplanEvent.Reason;
-import ca.atlasengine.pathfinding.internal.movement.NavigationRequestFactory;
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
-import ca.atlasengine.pathfinding.profile.BuiltinNavigationProfiles;
+import ca.atlasengine.pathfinding.event.RouteReplanEvent;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.EntityCreature;
@@ -98,9 +97,8 @@ class ReplanAnnouncementTest {
     /** A controller whose searches never land unless the test completes them. */
     private EntityNavigationController controller(EntityCreature mob) {
         EntityNavigationController controller = new EntityNavigationController(mob,
-                new NavigationMetrics(), BuiltinNavigationProfiles.forEntity(mob), 0.18, false,
-                MovementExecutionMode.PHYSICS_VELOCITY, 0,
-                NavigationRequestFactory.entityRandomOrNull(mob),
+                ControllerConfig.builder().profile(NavigationProfile.of(mob)).movementPerTick(0.18).build(),
+                new NavigationMetrics(),
                 (key, request, priority) -> {
                     CompletableFuture<PathResult> search = new CompletableFuture<>();
                     searches.add(search);

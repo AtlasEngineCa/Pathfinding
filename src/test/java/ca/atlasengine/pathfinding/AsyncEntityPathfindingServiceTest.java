@@ -1,14 +1,11 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.metrics.NavigationMetrics;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
-import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathResult;
 import ca.atlasengine.pathfinding.result.PathStatus;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.instance.block.Block;
@@ -25,8 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AsyncEntityPathfindingServiceTest {
     private static final BoundingBox BOX = new BoundingBox(0.8, 1.8, 0.8);
-    private static final NavigationProfile GROUND = NavigationProfile.builder(NavigationMode.GROUND,
-            MobTraversalProfile.DEFAULT, GroundCapabilities.STANDARD).build();
+    private static final NavigationProfile GROUND = NavigationProfile.builder().build();
 
     @Test
     void runsAllRequestsOnBoundedNamedWorkers() {
@@ -107,7 +103,7 @@ class AsyncEntityPathfindingServiceTest {
             assertEquals(PathStatus.SHED, shed.getNow(null).status());
 
             NavigationMetricsSnapshot snapshot = metrics.snapshot();
-            assertEquals(1, snapshot.searches().rejected());
+            assertEquals(1, snapshot.searches().shed());
             assertEquals(0, snapshot.searches().failed());
             assertEquals(1, snapshot.queue().queueCapacity());
 
@@ -252,7 +248,7 @@ class AsyncEntityPathfindingServiceTest {
             NavigationMetricsSnapshot snapshot = metrics.snapshot();
             assertEquals(4, snapshot.searches().submitted());
             assertEquals(2, snapshot.searches().completed());
-            assertEquals(1, snapshot.searches().rejected());
+            assertEquals(1, snapshot.searches().shed());
             assertEquals(1, snapshot.searches().superseded());
             assertEquals(0, snapshot.searches().cancelled());
             assertEquals(0, snapshot.searches().failed());
@@ -328,7 +324,7 @@ class AsyncEntityPathfindingServiceTest {
                     >= snapshot.latency().p50Micros());
             assertTrue(snapshot.latency().meanMicros() > 0);
             assertEquals(2, snapshot.queue().parallelism());
-            assertEquals(0, snapshot.adaptiveSources().total(),
+            assertEquals(0, snapshot.sharedMesh().total(),
                     "a plain service performs no adaptive dispatch");
         }
     }

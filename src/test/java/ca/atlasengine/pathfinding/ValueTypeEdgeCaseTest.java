@@ -1,15 +1,14 @@
 package ca.atlasengine.pathfinding;
 
-import ca.atlasengine.pathfinding.influence.AreaInfluence;
-import ca.atlasengine.pathfinding.influence.EntityFearInfluence;
-import ca.atlasengine.pathfinding.influence.EntitySnapshot;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationArea;
-import ca.atlasengine.pathfinding.influence.NavigationZoneInfluence;
-import ca.atlasengine.pathfinding.influence.ReturnRadiusInfluence;
-import ca.atlasengine.pathfinding.profile.GroundCapabilities;
+import ca.atlasengine.pathfinding.internal.influence.AreaInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntityFearInfluence;
+import ca.atlasengine.pathfinding.internal.influence.EntitySnapshot;
+import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
+import ca.atlasengine.pathfinding.internal.influence.ReturnRadiusInfluence;
+import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.profile.PlatformJumpCapabilities;
-import ca.atlasengine.pathfinding.terrain.MobTraversalProfile;
 import ca.atlasengine.pathfinding.terrain.TerrainClassification;
 import ca.atlasengine.pathfinding.terrain.TerrainType;
 import net.minestom.server.collision.BoundingBox;
@@ -107,22 +106,22 @@ class ValueTypeEdgeCaseTest {
                 PlatformJumpCapabilities.acrossGaps(1).withRise(-0.0).withDrop(-0.0));
         assertEquals(PlatformJumpCapabilities.DISABLED,
                 PlatformJumpCapabilities.builder().maxHorizontalDistance(-0.0).apexClearance(-0.0).build());
-        assertEquals(GroundCapabilities.builder().maxStepHeight(0).maxFallDistance(0).build(),
-                GroundCapabilities.builder().maxStepHeight(-0.0).maxFallDistance(-0.0).build());
-        assertEquals(MobTraversalProfile.builder("mob").malus(TerrainType.WATER, 0).build(),
-                MobTraversalProfile.builder("mob").malus(TerrainType.WATER, -0.0).build());
+        assertEquals(NavigationProfile.builder().maxStepHeight(0).maxFallDistance(0).build(),
+                NavigationProfile.builder().maxStepHeight(-0.0).maxFallDistance(-0.0).build());
+        assertEquals(NavigationProfile.builder().terrainCost(TerrainType.WATER, 0).build(),
+                NavigationProfile.builder().terrainCost(TerrainType.WATER, -0.0).build());
 
         Vec origin = new Vec(0, 0, 0);
         Vec negativeOrigin = new Vec(-0.0, -0.0, -0.0);
         Vec corner = new Vec(4, 4, 4);
-        assertEquals(new NavigationZoneInfluence(origin, corner, false, 0, "zone"),
-                new NavigationZoneInfluence(negativeOrigin, corner, false, -0.0, "zone"));
-        assertEquals(new NavigationArea(origin, corner, "area"),
-                new NavigationArea(negativeOrigin, corner, "area"));
+        assertEquals(new NavigationZoneInfluence(new NavigationArea(origin, corner), false, 0),
+                new NavigationZoneInfluence(new NavigationArea(negativeOrigin, corner), false, -0.0));
+        assertEquals(new NavigationArea(origin, corner),
+                new NavigationArea(negativeOrigin, corner));
         assertEquals(new ReturnRadiusInfluence(origin, corner, 0),
                 new ReturnRadiusInfluence(negativeOrigin, corner, -0.0));
         Area sphere = Area.sphere(new BlockVec(0, 64, 0), 4);
-        assertEquals(AreaInfluence.costing(sphere, 0, "area"), AreaInfluence.costing(sphere, -0.0, "area"));
+        assertEquals(new AreaInfluence(sphere, false, 0), new AreaInfluence(sphere, false, -0.0));
         assertEquals(new EntityFearInfluence(List.of(), 8, 0, 0),
                 new EntityFearInfluence(List.of(), 8, -0.0, -0.0));
     }
