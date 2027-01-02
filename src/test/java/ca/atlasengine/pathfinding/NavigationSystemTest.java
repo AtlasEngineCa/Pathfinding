@@ -2,6 +2,7 @@ package ca.atlasengine.pathfinding;
 
 import ca.atlasengine.pathfinding.event.NavigationEvent;
 import ca.atlasengine.pathfinding.event.PathComputedEvent;
+import ca.atlasengine.pathfinding.event.RouteReplanEvent;
 import ca.atlasengine.pathfinding.internal.adaptive.NavigationPlanParity;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshHandle;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshRequest;
@@ -10,15 +11,20 @@ import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
+import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Pos;
+import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.EntityCreature;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.instance.Instance;
+import net.minestom.server.instance.block.Block;
 import net.minestom.testing.Env;
 import net.minestom.testing.EnvTest;
 import org.junit.jupiter.api.Test;
 
+import java.lang.management.ManagementFactory;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.SplittableRandom;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -709,5 +715,161 @@ class NavigationSystemTest {
         } finally {
             mob.remove();
         }
+    }
+
+    @Test
+    void idleControllersDoNotSlowDownOrAllocateOnBlockChangeNotifications(Env env) {
+        Instance instance = TestWorlds.loadedFlat(env, 1);
+        List<EntityCreature> idleMobs = new ArrayList<>(1_000);
+        List<EntityNavigationController> idleControllers = new ArrayList<>(1_000);
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
+            for (int i = 0; i < 1_000; i++) {
+                EntityCreature mob = new EntityCreature(EntityType.ZOMBIE);
+                idleMobs.add(mob);
+                idleControllers.add(navigation.controller(mob, TestWorlds.MANUAL));
+            }
+            assertEquals(0, navigation.activeBlockChangeControllers(),
+                    "idle controllers must not be scanned on block changes");
+
+            Point edit = new Vec(6, 40, 0);
+            List<Point> batch = List.of(edit, new Vec(6, 41, 0), new Vec(6, 42, 0));
+
+            // Warm up before measuring elapsed time and allocations.
+            for (int i = 0; i < 1_000; i++) {
+                navigation.notifyBlockChanged(instance, edit);
+                navigation.notifyBlocksChanged(instance, batch);
+            }
+
+            long beforeBytes = allocatedBytes();
+            long startNanos = System.nanoTime();
+            for (int i = 0; i < 1_000; i++) {
+                navigation.notifyBlockChanged(instance, edit);
+            }
+            for (int i = 0; i < 1_000; i++) {
+                navigation.notifyBlocksChanged(instance, batch);
+            }
+            long elapsedMillis = Duration.ofNanos(System.nanoTime() - startNanos).toMillis();
+            long allocated = allocatedBytes() - beforeBytes;
+
+            assertEquals(0, navigation.activeBlockChangeControllers());
+            assertTrue(elapsedMillis < 500,
+                    () -> "2,000 idle notifications took " + elapsedMillis + " ms");
+            if (beforeBytes >= 0) {
+                assertTrue(allocated < 65_536,
+                        () -> "2,000 idle notifications allocated " + allocated + " bytes");
+            }
+            for (EntityNavigationController controller : idleControllers) {
+                assertEquals(NavigationState.IDLE, controller.state());
+            }
+        } finally {
+            idleControllers.forEach(EntityNavigationController::close);
+            idleMobs.forEach(EntityCreature::remove);
+        }
+    }
+
+    @Test
+    void batchBlockChangesNotifyOnlyAffectedActiveControllerInMatchingInstance(Env env) {
+        Instance worldA = TestWorlds.loadedFlat(env, 1);
+        Instance worldB = TestWorlds.loadedFlat(env, 1);
+        EntityCreature mobA = TestWorlds.spawn(worldA, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
+        EntityCreature mobB = TestWorlds.spawn(worldB, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
+        List<EntityNavigationController> idleControllers = new ArrayList<>(1_000);
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(16).build())) {
+            for (int i = 0; i < 1_000; i++) {
+                idleControllers.add(navigation.controller(new EntityCreature(EntityType.ZOMBIE), TestWorlds.MANUAL));
+            }
+            assertEquals(0, navigation.activeBlockChangeControllers());
+
+            List<EntityNavigationController> blockChangeReplanners = new CopyOnWriteArrayList<>();
+            navigation.eventNode().addListener(RouteReplanEvent.class, event -> {
+                if (event.reason() == RouteReplanEvent.Reason.BLOCK_CHANGE) {
+                    blockChangeReplanners.add(event.controller());
+                }
+            });
+
+            EntityNavigationController controllerA = navigation.controller(mobA, TestWorlds.MANUAL);
+            EntityNavigationController controllerB = navigation.controller(mobB, TestWorlds.MANUAL);
+            controllerA.moveTo(new Pos(12.5, 40, 0.5));
+            controllerB.moveTo(new Pos(12.5, 40, 0.5));
+            assertEquals(2, navigation.activeBlockChangeControllers());
+
+            TestWorlds.awaitRoute(env, controllerA);
+            TestWorlds.awaitRoute(env, controllerB);
+            int generationA = controllerA.generation();
+            int generationB = controllerB.generation();
+
+            List<Point> batch = new ArrayList<>(200);
+            for (int i = 0; i < 100; i++) {
+                batch.add(new Vec(40 + i, 40, 40)); // far from route
+            }
+            for (int y = 40; y < 43; y++) {
+                worldA.setBlock(6, y, 0, Block.STONE);
+                batch.add(new Vec(6, y, 0)); // crosses controllerA's route
+            }
+            for (int i = 0; i < 97; i++) {
+                batch.add(new Vec(6, 40, 20 + i));
+            }
+
+            navigation.notifyBlocksChanged(worldA, batch);
+            controllerA.tick();
+            controllerB.tick();
+            env.tick();
+
+            assertEquals(generationA + 1, controllerA.generation(),
+                    "affected active controller in worldA must replan once for the batch");
+            assertEquals(generationB, controllerB.generation(),
+                    "active controller in worldB must not be notified for worldA edits");
+            assertEquals(List.of(controllerA), blockChangeReplanners);
+
+            // Reaching a terminal state removes the controller from active tracking.
+            TestWorlds.tickUntil(env, controllerA,
+                    () -> controllerA.state() == NavigationState.COMPLETED,
+                    () -> "controllerA never completed: " + controllerA.state());
+            assertEquals(1, navigation.activeBlockChangeControllers());
+
+            controllerB.close();
+            assertEquals(0, navigation.activeBlockChangeControllers());
+        } finally {
+            idleControllers.forEach(EntityNavigationController::close);
+            mobA.remove();
+            mobB.remove();
+        }
+    }
+
+    @Test
+    void closingControllerImmediatelyRemovesItFromActiveBlockChangeTracking(Env env) {
+        Instance instance = TestWorlds.loadedFlat(env, 1);
+        EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
+            assertEquals(0, navigation.activeBlockChangeControllers());
+
+            controller.moveTo(new Pos(12.5, 40, 0.5));
+            assertEquals(1, navigation.activeBlockChangeControllers());
+
+            controller.close();
+            assertEquals(0, navigation.activeBlockChangeControllers(),
+                    "close() must immediately remove controller from active tracking");
+
+            // Reusing the controller re-registers it, and closing removes it again.
+            controller.moveTo(new Pos(8.5, 40, 0.5));
+            assertEquals(1, navigation.activeBlockChangeControllers());
+            controller.close();
+            assertEquals(0, navigation.activeBlockChangeControllers());
+        } finally {
+            mob.remove();
+        }
+    }
+
+    private static long allocatedBytes() {
+        var bean = ManagementFactory.getThreadMXBean();
+        if (bean instanceof com.sun.management.ThreadMXBean sun
+                && sun.isThreadAllocatedMemorySupported()) {
+            return sun.getCurrentThreadAllocatedBytes();
+        }
+        return -1;
     }
 }

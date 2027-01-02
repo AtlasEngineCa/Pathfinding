@@ -13,11 +13,11 @@ import net.minestom.server.event.EventNode;
 import net.minestom.server.event.instance.InstanceBlockUpdateEvent;
 import net.minestom.server.instance.Instance;
 
-import java.util.Collections;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
-import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Entity navigation for a server. It owns the worker threads that search for
@@ -57,9 +57,12 @@ public final class NavigationSystem implements AutoCloseable {
             if (node != null) node.call(event);
         }
     };
-    /** Held weakly, so a controller nobody closed can still be collected. */
-    private final Set<EntityNavigationController> controllers =
-            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    /**
+     * Controllers currently able to react to block changes. Controllers add
+     * themselves while navigating or awaiting a search and remove themselves on
+     * terminal transitions and {@link EntityNavigationController#close()}.
+     */
+    private final Set<EntityNavigationController> activeControllers = ConcurrentHashMap.newKeySet();
     private final NavigationMetrics metrics = new NavigationMetrics();
     private final NavigationConfig config;
     private volatile boolean closed;
@@ -100,7 +103,7 @@ public final class NavigationSystem implements AutoCloseable {
         EntityNavigationController controller = new EntityNavigationController(
                 entity, settings, metrics, controllerScheduler::submitLatest, config.scheduling());
         controller.eventSink(sink);
-        controllers.add(controller);
+        controller.blockChangeWatchers(activeControllers);
         return controller;
     }
 
@@ -182,6 +185,11 @@ public final class NavigationSystem implements AutoCloseable {
         return controllerScheduler.deferredCount();
     }
 
+    /** Controllers currently watched for block changes. */
+    int activeBlockChangeControllers() {
+        return activeControllers.size();
+    }
+
     /**
      * Announces what the controllers do. Listeners run on the tick thread of
      * the mob concerned, so they may touch it.
@@ -205,13 +213,31 @@ public final class NavigationSystem implements AutoCloseable {
      * block, from any thread. {@link #watchBlockChanges} does it for you.
      */
     public void notifyBlockChanged(Instance instance, Point changedBlock) {
-        if (instance == null || changedBlock == null) return;
-        List<EntityNavigationController> snapshot;
-        synchronized (controllers) {
-            snapshot = List.copyOf(controllers);
-        }
-        for (EntityNavigationController controller : snapshot) {
+        if (instance == null || changedBlock == null || activeControllers.isEmpty()) return;
+        for (EntityNavigationController controller : activeControllers) {
+            if (controller.entity().isRemoved()) {
+                activeControllers.remove(controller);
+                continue;
+            }
             controller.blockChanged(instance, changedBlock);
+        }
+    }
+
+    /**
+     * Tells the controllers that a batch of blocks changed in one instance.
+     * Each active controller stops checking as soon as any block in the batch
+     * may affect its route, and plans a new route on its next tick. Call it
+     * after writing the blocks, from any thread.
+     */
+    public void notifyBlocksChanged(Instance instance, Collection<? extends Point> changedBlocks) {
+        if (instance == null || changedBlocks == null || changedBlocks.isEmpty()
+                || activeControllers.isEmpty()) return;
+        for (EntityNavigationController controller : activeControllers) {
+            if (controller.entity().isRemoved()) {
+                activeControllers.remove(controller);
+                continue;
+            }
+            controller.blocksChanged(instance, changedBlocks);
         }
     }
 
@@ -257,6 +283,7 @@ public final class NavigationSystem implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
+        activeControllers.clear();
         // Resources close last to first whatever fails before them, so a
         // failed coordinator or scheduler teardown cannot leak the worker pool.
         try (service; controllerScheduler) {

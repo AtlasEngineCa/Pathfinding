@@ -44,7 +44,10 @@ import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.instance.Instance;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.RandomAccess;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -154,6 +157,8 @@ public final class EntityNavigationController implements AutoCloseable {
     private int lastGroundImpulseTick;
     /** Set from any thread by {@link #blockChanged}, consumed by tick(). */
     private final AtomicBoolean blockChangePending = new AtomicBoolean();
+    private Set<EntityNavigationController> blockChangeWatchers;
+    private boolean registeredForBlockChanges;
 
     EntityNavigationController(Entity entity, ControllerConfig config, NavigationMetrics metrics,
                                ControllerRequestSubmitter submitter, ControllerSchedulingOptions schedulingOptions) {
@@ -375,6 +380,7 @@ public final class EntityNavigationController implements AutoCloseable {
         if (pending != null) pending.cancel(true);
         pending = null;
         searchArea = null;
+        updateBlockChangeRegistration();
     }
 
     private void installNodes(List<PathNode> route) {
@@ -476,6 +482,7 @@ public final class EntityNavigationController implements AutoCloseable {
         // discard their controllers. Never let a late search result or movement
         // command touch Minestom's detached collision state.
         if (entity.isRemoved() || entity.getInstance() == null) {
+            replanRequested = false;
             cancelPending();
             cancelNavigation();
             return;
@@ -548,6 +555,7 @@ public final class EntityNavigationController implements AutoCloseable {
         if (target == null) return;
         if (bodyChanged()) discardRouteForPreviousBody();
         replanRequested = true;
+        updateBlockChangeRegistration();
         announceReplan(reason);
         if (searchSettledOrAbandoned()) submitSearch();
     }
@@ -596,6 +604,7 @@ public final class EntityNavigationController implements AutoCloseable {
         plannedBox = request.boundingBox();
         pending = submitter.submit(entity.getUuid(), request,
                 routeExhausted() ? ROUTELESS_PRIORITY : REPLAN_PRIORITY);
+        updateBlockChangeRegistration();
         // Keep following the last accepted route while the replacement is
         // computed. If no usable route exists, COMPUTING remains the only
         // meaningful state.
@@ -754,12 +763,45 @@ public final class EntityNavigationController implements AutoCloseable {
     }
 
     /**
+     * Batch form of {@link #blockChanged(Instance, Point)}: stops as soon as
+     * one edited block may affect this controller's route, or immediately when
+     * an edit is already queued or belongs to another instance.
+     */
+    void blocksChanged(Instance instance, Collection<? extends Point> changedBlocks) {
+        if (blockChangePending.get() || entity.getInstance() != instance) return;
+        Point destination = target;
+        if (destination == null || state.terminal()) return;
+        if (changedBlocks instanceof List<? extends Point> list && changedBlocks instanceof RandomAccess) {
+            for (int i = 0, size = list.size(); i < size; i++) {
+                if (blockChangePending.get()) return;
+                Point changedBlock = list.get(i);
+                if (changedBlock != null && routeMayCross(changedBlock, destination)) {
+                    blockChangePending.set(true);
+                    return;
+                }
+            }
+            return;
+        }
+        for (Point changedBlock : changedBlocks) {
+            if (blockChangePending.get()) return;
+            if (changedBlock != null && routeMayCross(changedBlock, destination)) {
+                blockChangePending.set(true);
+                return;
+            }
+        }
+    }
+
+    /**
      * Whether a block lies near enough to the stretch still to be walked to
      * matter, or lies within the reach of an unresolved search.
      */
     private boolean routeMayCross(Point changedBlock) {
         Point destination = target;
-        if (destination == null || state.terminal()) return false;
+        return destination != null && routeMayCross(changedBlock, destination);
+    }
+
+    private boolean routeMayCross(Point changedBlock, Point destination) {
+        if (state.terminal()) return false;
         int x = changedBlock.blockX(), y = changedBlock.blockY(), z = changedBlock.blockZ();
         BoundingBox box = entity.getBoundingBox();
         NavigationRequest search = searchArea;
@@ -847,6 +889,7 @@ public final class EntityNavigationController implements AutoCloseable {
             if (path.shed()) {
                 replanRequested = true;
                 shedBackoffUntilTick = tick + schedulingOptions.shedBackoffTicks();
+                updateBlockChangeRegistration();
                 emit(PathShedEvent.class, () -> new PathShedEvent(this, shedBackoffUntilTick));
                 return;
             }
@@ -865,11 +908,14 @@ public final class EntityNavigationController implements AutoCloseable {
                     widenFromHere();
                 } else if (state == NavigationState.COMPUTING) {
                     transition(NavigationState.PARTIAL);
+                } else {
+                    updateBlockChangeRegistration();
                 }
                 return;
             }
             adoptPath(path);
             if (path.status() == PathStatus.FOUND && searchArea == completedArea) searchArea = null;
+            updateBlockChangeRegistration();
             emit(PathComputedEvent.class,
                     () -> new PathComputedEvent(this, path.status(), path.stop(), nodes));
             if (!wallClimberFallback && state == NavigationState.PARTIAL
@@ -923,6 +969,7 @@ public final class EntityNavigationController implements AutoCloseable {
         // route it must walk to beats no route at all.
         if (spliceRequested && routed && !routeExhausted() && !startsWithinTolerance(processed.nodes())) {
             replanRequested = true;
+            updateBlockChangeRegistration();
             return;
         }
         installNodes(processed.nodes());
@@ -999,9 +1046,17 @@ public final class EntityNavigationController implements AutoCloseable {
      * unfinished route is not an outcome.
      */
     private void transition(NavigationState next) {
-        if (state == next) return;
+        if (next.terminal()) {
+            replanRequested = false;
+            cancelPending();
+        }
+        if (state == next) {
+            updateBlockChangeRegistration();
+            return;
+        }
         boolean active = !state.terminal();
         state = next;
+        updateBlockChangeRegistration();
         if (active) metrics.controllerOutcome(next, travelRequired);
         // After the state is published, so a listener reading state() sees the
         // state it was told about rather than the one being left.
@@ -1163,6 +1218,38 @@ public final class EntityNavigationController implements AutoCloseable {
         events = sink == null ? NavigationEventSink.NONE : sink;
     }
 
+    void blockChangeWatchers(Set<EntityNavigationController> watchers) {
+        blockChangeWatchers = watchers;
+        updateBlockChangeRegistration();
+    }
+
+    private boolean shouldWatchBlockChanges() {
+        return switch (state) {
+            case COMPUTING, FOLLOWING, PARTIAL -> true;
+            case IDLE, COMPLETED, STUCK, FAILED, CANCELLED ->
+                    pending != null || searchArea != null || replanRequested;
+        };
+    }
+
+    private void updateBlockChangeRegistration() {
+        Set<EntityNavigationController> watchers = blockChangeWatchers;
+        if (watchers == null) return;
+        boolean active = shouldWatchBlockChanges();
+        if (active == registeredForBlockChanges) return;
+        registeredForBlockChanges = active;
+        if (active) {
+            watchers.add(this);
+        } else {
+            watchers.remove(this);
+        }
+    }
+
+    private void unregisterBlockChanges() {
+        registeredForBlockChanges = false;
+        Set<EntityNavigationController> watchers = blockChangeWatchers;
+        if (watchers != null) watchers.remove(this);
+    }
+
     private void emit(Class<? extends NavigationEvent> type, Supplier<NavigationEvent> event) {
         if (events.listening(type)) events.emit(event.get());
     }
@@ -1222,6 +1309,7 @@ public final class EntityNavigationController implements AutoCloseable {
         if (ticker != null) ticker.stop();
         ticker = null;
         stop();
+        unregisterBlockChanges();
     }
 
     /**
@@ -1233,6 +1321,7 @@ public final class EntityNavigationController implements AutoCloseable {
         quarry = null;
         planningOwnRoute = false;
         refreshRequested = false;
+        replanRequested = false;
         cancelPending();
         if (target != null && !state.terminal()) stopDrivenMotion();
         restoreGravity();
@@ -1242,7 +1331,6 @@ public final class EntityNavigationController implements AutoCloseable {
         partialContinuationPrefetched = false;
         targetUnreachable = false;
         activeOptions = MoveOptions.DEFAULT;
-        replanRequested = false;
         blockChangePending.set(false);
         lastSubmitTick = -1;
         shedBackoffUntilTick = 0;
@@ -1250,6 +1338,7 @@ public final class EntityNavigationController implements AutoCloseable {
         spliceSuppressed = false;
         splicer.disarm();
         cancelNavigation();
+        updateBlockChangeRegistration();
     }
 
     /**
@@ -1260,6 +1349,7 @@ public final class EntityNavigationController implements AutoCloseable {
     private void cancelNavigation() {
         if (state == NavigationState.IDLE) {
             state = NavigationState.CANCELLED;
+            updateBlockChangeRegistration();
         } else if (!state.terminal()) {
             transition(NavigationState.CANCELLED);
         }
