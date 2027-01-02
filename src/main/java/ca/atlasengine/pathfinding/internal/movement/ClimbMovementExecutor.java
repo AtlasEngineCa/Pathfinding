@@ -1,8 +1,10 @@
 package ca.atlasengine.pathfinding.internal.movement;
 
 import ca.atlasengine.pathfinding.internal.BoxCollision;
+import ca.atlasengine.pathfinding.internal.LoadedBlocks;
 import net.minestom.server.collision.BoundingBox;
 import net.minestom.server.coordinate.Point;
+import net.minestom.server.coordinate.Pos;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.instance.Instance;
@@ -21,7 +23,10 @@ public final class ClimbMovementExecutor implements MovementExecutor {
         double dy = destination.y() - position.y();
         double dz = destination.z() - position.z();
         double horizontal = Math.hypot(dx, dz);
-        if (horizontal > ARRIVED_EPSILON) context.face(dx, dy, dz, false);
+        if (horizontal > ARRIVED_EPSILON) {
+            context.face(dx, dy, dz, false);
+            position = entity.getPosition();
+        }
         double horizontalAmount = Math.min(context.movementPerTick(), horizontal);
         double moveX = horizontal > ARRIVED_EPSILON ? dx / horizontal * horizontalAmount : 0;
         double moveZ = horizontal > ARRIVED_EPSILON ? dz / horizontal * horizontalAmount : 0;
@@ -42,6 +47,7 @@ public final class ClimbMovementExecutor implements MovementExecutor {
         double distance = Math.hypot(dx, dz);
         if (distance < ARRIVED_EPSILON) return;
         context.face(dx, destination.y() - position.y(), dz, false);
+        position = entity.getPosition();
         double amount = Math.min(context.movementPerTick(), distance);
         placeIfClear(entity, position.add(dx / distance * amount, 0, dz / distance * amount));
     }
@@ -49,10 +55,11 @@ public final class ClimbMovementExecutor implements MovementExecutor {
     /** Puts the entity at a position its box can occupy while climbing, or leaves it where it is. */
     private static boolean placeIfClear(Entity entity, Point position) {
         Instance instance = entity.getInstance();
-        if (instance == null || !movementClear(instance, entity.getBoundingBox(), position)) {
+        if (instance == null || !movementClear(LoadedBlocks.view(instance), entity.getBoundingBox(), position)) {
             return false;
         }
-        entity.refreshPosition(position.asPos());
+        Pos current = entity.getPosition();
+        entity.refreshPosition(new Pos(position.x(), position.y(), position.z(), current.yaw(), current.pitch()));
         entity.setVelocity(Vec.ZERO);
         return true;
     }

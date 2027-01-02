@@ -1200,6 +1200,57 @@ class AdaptiveNavigationCoordinatorTest {
         }
     }
 
+    @Test
+    void tickAndRemoveTargetRebuildWithoutHoldingTheCoordinatorMonitor() {
+        AtomicInteger searches = new AtomicInteger();
+        SharedMeshPolicy config = SharedMeshPolicy.builder()
+                .promotionRequests(2).retentionRequests(1)
+                .targetIdleTicks(2).regionIdleTicks(100).build();
+        SharedMeshCoordinator coordinator = new SharedMeshCoordinator(
+                (actor, request) -> completedPlan(request, searches),
+                config, new NavigationMetrics());
+        TestWorld world = new TestWorld();
+        Watched kept = new Watched(coordinator);
+        Object expired = "expired";
+        Object removed = "removed";
+        NavigationRequest keptReq = request(world,
+                new Pos(1.5, 1, 1.5), new Pos(9.5, 1, 1.5), SMALL, GROUND);
+        NavigationRequest expiredReq = request(world,
+                new Pos(1.5, 1, 1.5), new Pos(11.5, 1, 1.5), SMALL, GROUND);
+        NavigationRequest removedReq = request(world,
+                new Pos(1.5, 1, 1.5), new Pos(13.5, 1, 1.5), SMALL, GROUND);
+        try {
+            SharedMeshHandle keepHandle = coordinator.request("keeper", kept, 1, 0, keptReq);
+            SharedMeshHandle expireHandle = coordinator.request("expiring", expired, 1, 0, expiredReq);
+            SharedMeshHandle removeHandle = coordinator.request("removing", removed, 1, 0, removedReq);
+            keepHandle.plan().join();
+            expireHandle.plan().join();
+            removeHandle.plan().join();
+            assertEquals(1, coordinator.stats().promotedRegions());
+
+            // Expire one target via tick() while keeper keeps the region promoted.
+            expireHandle.close();
+            kept.observations.clear();
+            kept.watched = Thread.currentThread();
+            coordinator.tick(5);
+            assertTrue(kept.observations.contains(Boolean.FALSE),
+                    "tick() ran reverse Dijkstra while holding the coordinator monitor");
+            assertEquals(2, coordinator.stats().targets());
+
+            // Remove another target via removeTarget() while keeper keeps the region promoted.
+            kept.observations.clear();
+            coordinator.removeTarget(removed);
+            assertTrue(kept.observations.contains(Boolean.FALSE),
+                    "removeTarget() ran reverse Dijkstra while holding the coordinator monitor");
+            assertEquals(1, coordinator.stats().targets());
+
+            keepHandle.close();
+            removeHandle.close();
+        } finally {
+            coordinator.close();
+        }
+    }
+
     /**
      * A rebuild computed outside the monitor is only published while the
      * region it was computed for is unchanged. Here the destination is dropped

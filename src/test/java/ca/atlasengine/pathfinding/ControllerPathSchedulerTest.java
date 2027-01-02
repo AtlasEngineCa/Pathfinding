@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -184,6 +185,37 @@ class ControllerPathSchedulerTest {
             assertEquals(0, scheduler.deferredCount());
             assertEquals(0, service.queuedCount());
         }
+    }
+
+    @Test
+    void completedCancelledAndShedTasksReleaseRequestReferences() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        NavigationRequest blocking = request(blockingWorld(release));
+        NavigationRequest fast = request(new TestWorld().floor(-2, 10, -2, 2, 0, Block.STONE));
+        try (var service = new AsyncEntityPathfindingService(1, 1);
+             var scheduler = new ControllerPathScheduler(service,
+                     new ControllerSchedulingOptions(1, 1, 60, 20))) {
+            CompletableFuture<PathResult> running = scheduler.submitLatest("running", blocking, 10);
+            CompletableFuture<PathResult> waiting = scheduler.submitLatest("waiting", fast, 10);
+            CompletableFuture<PathResult> shed = scheduler.submitLatest("shed", fast, 1);
+
+            assertSame(PathResult.SHED, shed.join());
+            assertNull(taskRequest(shed), "shed task must not retain its NavigationRequest");
+
+            waiting.cancel(true);
+            assertTrue(waiting.isCancelled());
+            assertNull(taskRequest(waiting), "cancelled waiting task must not retain its NavigationRequest");
+
+            release.countDown();
+            assertTimeoutPreemptively(Duration.ofSeconds(5), running::join);
+            assertNull(taskRequest(running), "completed task must not retain its NavigationRequest");
+        }
+    }
+
+    private static Object taskRequest(CompletableFuture<PathResult> task) throws Exception {
+        var field = task.getClass().getDeclaredField("request");
+        field.setAccessible(true);
+        return field.get(task);
     }
 
     private static NavigationRequest request(Block.Getter blocks) {

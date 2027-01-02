@@ -13,6 +13,8 @@ import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.instance.block.Block;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.Arrays;
 
 /** Classifies a ground footprint, optionally reusing neighboring hazard checks from the same search. */
@@ -30,7 +32,12 @@ public final class GroundTerrain {
     /** The slice of a cell's middle a body has to find something solid in to be held up there. */
     private static final BoundingBox MIDDLE = new BoundingBox(0.3, 1.0 / 32, 0.3);
     /** {@link #supportTop} by block state id, NaN where not yet measured. */
-    private static volatile double[] supportTops = new double[0];
+    private static final double[] SUPPORT_TOPS = new double[Block.statesCount()];
+    private static final VarHandle DOUBLE_ARRAY = MethodHandles.arrayElementVarHandle(double[].class);
+
+    static {
+        Arrays.fill(SUPPORT_TOPS, Double.NaN);
+    }
 
     private static double columnFloor(Block.Getter blocks, int x, int y, int z, boolean floats) {
         if (floats && BlockTraversalData.hasWaterFluid(blocks.getBlock(x, y, z, Block.Getter.Condition.TYPE))) {
@@ -49,8 +56,11 @@ public final class GroundTerrain {
      */
     static double supportTop(Block block) {
         int id = block.stateId();
-        double[] tops = supportTops;
-        if (id < tops.length && !Double.isNaN(tops[id])) return tops[id];
+        boolean cacheable = id >= 0 && id < SUPPORT_TOPS.length;
+        if (cacheable) {
+            double cached = (double) DOUBLE_ARRAY.getOpaque(SUPPORT_TOPS, id);
+            if (!Double.isNaN(cached)) return cached;
+        }
         Shape shape = block.collisionShape();
         Point start = shape.relativeStart(), end = shape.relativeEnd();
         double top = 0;
@@ -64,14 +74,8 @@ public final class GroundTerrain {
                 if (shape.intersectBox(new Vec(0.5, level - MIDDLE.height(), 0.5), MIDDLE)) top = level;
             }
         }
-        // Racing writers measure the same value, so a lost update costs one more measurement.
-        if (id >= tops.length) {
-            int measured = tops.length;
-            tops = Arrays.copyOf(tops, Math.max(id + 1, measured * 2));
-            Arrays.fill(tops, measured, tops.length, Double.NaN);
-        }
-        tops[id] = top;
-        supportTops = tops;
+        // Racing writers measure the same value, so an opaque write is all the coordination needed.
+        if (cacheable) DOUBLE_ARRAY.setOpaque(SUPPORT_TOPS, id, top);
         return top;
     }
 

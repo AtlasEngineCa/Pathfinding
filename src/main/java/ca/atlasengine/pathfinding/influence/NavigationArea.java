@@ -30,7 +30,7 @@ public record NavigationArea(Point minimum, Point maximum) {
 
     /** The blocks from one corner to the opposite one, both included, in any order. */
     public static NavigationArea blocks(Point firstBlock, Point lastBlock) {
-        if (firstBlock == null || lastBlock == null) {
+        if (firstBlock == null || lastBlock == null || !finite(firstBlock) || !finite(lastBlock)) {
             throw new IllegalArgumentException("invalid navigation area");
         }
         return new NavigationArea(

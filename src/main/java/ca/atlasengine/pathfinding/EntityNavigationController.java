@@ -279,10 +279,13 @@ public final class EntityNavigationController implements AutoCloseable {
     private boolean alreadyNavigating(Point newTarget, MoveOptions options) {
         if (!planningOwnRoute || target == null || state.terminal() || bodyChanged()) return false;
         BoundingBox box = entity.getBoundingBox();
-        return Footprint.graphPosition(newTarget, box).sameBlock(Footprint.graphPosition(target, box))
-                && activeOptions.modifiers().equals(options.modifiers())
+        if (!Footprint.graphPosition(newTarget, box).sameBlock(Footprint.graphPosition(target, box))) {
+            return false;
+        }
+        return activeOptions == options
+                || (activeOptions.modifiers().equals(options.modifiers())
                 && Influences.byDeclaredEquality(activeOptions.influences())
-                .equals(Influences.byDeclaredEquality(options.influences()));
+                .equals(Influences.byDeclaredEquality(options.influences())));
     }
 
     /** Whether the last search for the current target is old enough, or lost, to be worth repeating. */
@@ -406,19 +409,6 @@ public final class EntityNavigationController implements AutoCloseable {
                 maxZ = Math.max(maxZ, node.z());
             }
             return new RouteBounds(route, minX, maxX, minY, maxY, minZ, maxZ);
-        }
-
-        /** Whether a block is clear of the box swept from {@code position} along the whole route. */
-        boolean misses(int x, int y, int z, Point position, BoundingBox box, double apex) {
-            return outside(x, minX, maxX, position.x(), box.minX(), box.maxX())
-                    || outside(z, minZ, maxZ, position.z(), box.minZ(), box.maxZ())
-                    || outside(y, minY, maxY, position.y(), box.minY(), box.maxY() + apex);
-        }
-
-        private static boolean outside(int block, double min, double max, double position,
-                                       double boxLow, double boxHigh) {
-            return block + 2.0 <= Math.min(min, position) + boxLow
-                    || block - 1.0 >= Math.max(max, position) + boxHigh;
         }
     }
 
@@ -770,12 +760,60 @@ public final class EntityNavigationController implements AutoCloseable {
     void blocksChanged(Instance instance, Collection<? extends Point> changedBlocks) {
         if (blockChangePending.get() || entity.getInstance() != instance) return;
         Point destination = target;
-        if (destination == null || state.terminal()) return;
+        NavigationState currentState = state;
+        if (destination == null || currentState.terminal()) return;
+        int size = changedBlocks.size();
+        if (size == 0) return;
+
+        BoundingBox box = entity.getBoundingBox();
+        NavigationRequest search = searchArea;
+        List<PathNode> route = nodes;
+        int first = nodeIndex;
+        Point position = entity.getPosition();
+        double apex = activeNavigationProfile.platformJump().apexClearance();
+        RouteBounds bounds = routeBounds;
+
+        boolean hasBounds = false;
+        double minX = 0, maxX = 0, minY = 0, maxY = 0, minZ = 0, maxZ = 0;
+        if (first < route.size()) {
+            if (bounds != null && bounds.route == route) {
+                hasBounds = true;
+                minX = Math.min(bounds.minX, position.x()) + box.minX();
+                maxX = Math.max(bounds.maxX, position.x()) + box.maxX();
+                minY = Math.min(bounds.minY, position.y()) + box.minY();
+                maxY = Math.max(bounds.maxY, position.y()) + box.maxY() + apex;
+                minZ = Math.min(bounds.minZ, position.z()) + box.minZ();
+                maxZ = Math.max(bounds.maxZ, position.z()) + box.maxZ();
+            } else if (size > 1) {
+                hasBounds = true;
+                double rMinX = position.x(), rMaxX = rMinX;
+                double rMinY = position.y(), rMaxY = rMinY;
+                double rMinZ = position.z(), rMaxZ = rMinZ;
+                for (int i = first; i < route.size(); i++) {
+                    PathNode node = route.get(i);
+                    rMinX = Math.min(rMinX, node.x());
+                    rMaxX = Math.max(rMaxX, node.x());
+                    rMinY = Math.min(rMinY, node.y());
+                    rMaxY = Math.max(rMaxY, node.y());
+                    rMinZ = Math.min(rMinZ, node.z());
+                    rMaxZ = Math.max(rMaxZ, node.z());
+                }
+                minX = rMinX + box.minX();
+                maxX = rMaxX + box.maxX();
+                minY = rMinY + box.minY();
+                maxY = rMaxY + box.maxY() + apex;
+                minZ = rMinZ + box.minZ();
+                maxZ = rMaxZ + box.maxZ();
+            }
+        }
+
         if (changedBlocks instanceof List<? extends Point> list && changedBlocks instanceof RandomAccess) {
-            for (int i = 0, size = list.size(); i < size; i++) {
+            for (int i = 0; i < size; i++) {
                 if (blockChangePending.get()) return;
                 Point changedBlock = list.get(i);
-                if (changedBlock != null && routeMayCross(changedBlock, destination)) {
+                if (changedBlock != null && blockMayCross(changedBlock, destination, currentState,
+                        box, search, route, first, position, apex,
+                        hasBounds, minX, maxX, minY, maxY, minZ, maxZ)) {
                     blockChangePending.set(true);
                     return;
                 }
@@ -784,7 +822,9 @@ public final class EntityNavigationController implements AutoCloseable {
         }
         for (Point changedBlock : changedBlocks) {
             if (blockChangePending.get()) return;
-            if (changedBlock != null && routeMayCross(changedBlock, destination)) {
+            if (changedBlock != null && blockMayCross(changedBlock, destination, currentState,
+                    box, search, route, first, position, apex,
+                    hasBounds, minX, maxX, minY, maxY, minZ, maxZ)) {
                 blockChangePending.set(true);
                 return;
             }
@@ -801,10 +841,35 @@ public final class EntityNavigationController implements AutoCloseable {
     }
 
     private boolean routeMayCross(Point changedBlock, Point destination) {
-        if (state.terminal()) return false;
-        int x = changedBlock.blockX(), y = changedBlock.blockY(), z = changedBlock.blockZ();
+        NavigationState currentState = state;
+        if (currentState.terminal()) return false;
         BoundingBox box = entity.getBoundingBox();
         NavigationRequest search = searchArea;
+        List<PathNode> route = nodes;
+        int first = nodeIndex;
+        Point position = entity.getPosition();
+        double apex = activeNavigationProfile.platformJump().apexClearance();
+        RouteBounds bounds = routeBounds;
+        boolean hasBounds = first < route.size() && bounds != null && bounds.route == route;
+        double minX = 0, maxX = 0, minY = 0, maxY = 0, minZ = 0, maxZ = 0;
+        if (hasBounds) {
+            minX = Math.min(bounds.minX, position.x()) + box.minX();
+            maxX = Math.max(bounds.maxX, position.x()) + box.maxX();
+            minY = Math.min(bounds.minY, position.y()) + box.minY();
+            maxY = Math.max(bounds.maxY, position.y()) + box.maxY() + apex;
+            minZ = Math.min(bounds.minZ, position.z()) + box.minZ();
+            maxZ = Math.max(bounds.maxZ, position.z()) + box.maxZ();
+        }
+        return blockMayCross(changedBlock, destination, currentState, box, search,
+                route, first, position, apex, hasBounds, minX, maxX, minY, maxY, minZ, maxZ);
+    }
+
+    private static boolean blockMayCross(
+            Point changedBlock, Point destination, NavigationState currentState,
+            BoundingBox box, NavigationRequest search, List<PathNode> route, int first,
+            Point position, double apex, boolean hasBounds,
+            double minX, double maxX, double minY, double maxY, double minZ, double maxZ) {
+        int x = changedBlock.blockX(), y = changedBlock.blockY(), z = changedBlock.blockZ();
         if (search != null) {
             // An in-flight search has no published route yet. An exhausted search
             // can become reachable through a doorway away from its old endpoint.
@@ -815,16 +880,13 @@ public final class EntityNavigationController implements AutoCloseable {
                     && Math.abs(z - start.z()) <= radius + box.depth()) return true;
         }
 
-        List<PathNode> route = nodes;
-        int first = nodeIndex;
-        Point position = entity.getPosition();
         double px = position.x(), py = position.y(), pz = position.z();
-        double apex = activeNavigationProfile.platformJump().apexClearance();
         // Include the entity's live position for the segment into the route.
         // A partial route's tail is tested separately below.
-        RouteBounds bounds = routeBounds;
-        if (first < route.size() && bounds != null && bounds.route == route
-                && bounds.misses(x, y, z, position, box, apex)) {
+        if (first < route.size() && hasBounds
+                && (x + 2.0 <= minX || x - 1.0 >= maxX
+                || z + 2.0 <= minZ || z - 1.0 >= maxZ
+                || y + 2.0 <= minY || y - 1.0 >= maxY)) {
             first = route.size();
             PathNode end = route.getLast();
             px = end.x();
@@ -841,7 +903,7 @@ public final class EntityNavigationController implements AutoCloseable {
             pz = next.z();
         }
         // Replayed partial plans have no local search snapshot.
-        return state == NavigationState.PARTIAL
+        return currentState == NavigationState.PARTIAL
                 && touchesRoute(x, px, destination.x(), box.minX(), box.maxX())
                 && touchesRoute(y, py, destination.y(), box.minY(), box.maxY())
                 && touchesRoute(z, pz, destination.z(), box.minZ(), box.maxZ());
@@ -884,6 +946,18 @@ public final class EntityNavigationController implements AutoCloseable {
         pending = null;
         try {
             PathResult path = completed.join();
+            NavigationRequest completedArea = searchArea;
+            if (completedArea != null && completedArea.blocks() != entity.getInstance()) {
+                searchArea = null;
+                splicer.disarm();
+                spliceSuppressed = true;
+                if (!routeExhausted()) abandonRoute();
+                if (target != null && !state.terminal()) {
+                    replanRequested = true;
+                }
+                updateBlockChangeRegistration();
+                return;
+            }
             // Backpressure, not a result: keep the route already being
             // followed and retry once the recompute limit allows.
             if (path.shed()) {
@@ -893,7 +967,6 @@ public final class EntityNavigationController implements AutoCloseable {
                 emit(PathShedEvent.class, () -> new PathShedEvent(this, shedBackoffUntilTick));
                 return;
             }
-            NavigationRequest completedArea = searchArea;
             if (widenedForNothing(path)) {
                 // The wider search was for a way through. Its best guess at
                 // somewhere nearer is not worth leaving a place already

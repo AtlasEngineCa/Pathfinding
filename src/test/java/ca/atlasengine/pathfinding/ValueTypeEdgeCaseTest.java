@@ -3,6 +3,7 @@ package ca.atlasengine.pathfinding;
 import ca.atlasengine.pathfinding.influence.InfluenceResult;
 import ca.atlasengine.pathfinding.influence.NavigationArea;
 import ca.atlasengine.pathfinding.internal.influence.AreaInfluence;
+import ca.atlasengine.pathfinding.internal.influence.BlockAvoidanceInfluence;
 import ca.atlasengine.pathfinding.internal.influence.EntityFearInfluence;
 import ca.atlasengine.pathfinding.internal.influence.EntitySnapshot;
 import ca.atlasengine.pathfinding.internal.influence.NavigationZoneInfluence;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -124,5 +126,32 @@ class ValueTypeEdgeCaseTest {
         assertEquals(new AreaInfluence(sphere, false, 0), new AreaInfluence(sphere, false, -0.0));
         assertEquals(new EntityFearInfluence(List.of(), 8, 0, 0),
                 new EntityFearInfluence(List.of(), 8, -0.0, -0.0));
+
+        BlockAvoidanceInfluence positiveZeroAvoidance =
+                new BlockAvoidanceInfluence(Set.of(Block.FIRE), 1, false, 0.0);
+        BlockAvoidanceInfluence negativeZeroAvoidance =
+                new BlockAvoidanceInfluence(Set.of(Block.FIRE), 1, false, -0.0);
+        assertEquals(positiveZeroAvoidance, negativeZeroAvoidance);
+        assertEquals(positiveZeroAvoidance.hashCode(), negativeZeroAvoidance.hashCode());
+        TestWorld fireWorld = new TestWorld().set(1, 1, 1, Block.FIRE);
+        assertEquals(Double.doubleToRawLongBits(0.0),
+                Double.doubleToRawLongBits(negativeZeroAvoidance
+                        .evaluate(fireWorld, new Vec(1.5, 1, 1.5), BOX).costDelta()));
+    }
+
+    @Test
+    void navigationAreaBlocksRejectsNonFiniteCoordinates() {
+        Vec valid = new Vec(1, 2, 3);
+        List<Vec> invalidPoints = List.of(
+                new Vec(Double.NaN, 0, 0),
+                new Vec(0, Double.NaN, 0),
+                new Vec(0, 0, Double.NaN),
+                new Vec(Double.POSITIVE_INFINITY, 0, 0),
+                new Vec(0, Double.NEGATIVE_INFINITY, 0),
+                new Vec(0, 0, Double.POSITIVE_INFINITY));
+        for (Vec bad : invalidPoints) {
+            assertThrows(IllegalArgumentException.class, () -> NavigationArea.blocks(bad, valid));
+            assertThrows(IllegalArgumentException.class, () -> NavigationArea.blocks(valid, bad));
+        }
     }
 }

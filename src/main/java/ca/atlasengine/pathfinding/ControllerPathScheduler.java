@@ -59,7 +59,10 @@ final class ControllerPathScheduler implements AutoCloseable {
             ready = admit();
         }
         if (previous != null) cancelDetached(previous);
-        if (shed != null) shed.complete(PathResult.SHED);
+        if (shed != null) {
+            shed.request = null;
+            shed.complete(PathResult.SHED);
+        }
         dispatch(ready);
         return task;
     }
@@ -102,8 +105,15 @@ final class ControllerPathScheduler implements AutoCloseable {
     }
 
     private void start(Task task) {
+        NavigationRequest request = task.request;
+        task.request = null;
+        if (request == null || task.isCancelled()) {
+            task.publishCancellation();
+            finished(task, null, null);
+            return;
+        }
         CompletableFuture<PathResult> delegate =
-                service.submitIfCurrent(task.key, task.request, () -> isCurrent(task));
+                service.submitIfCurrent(task.key, request, () -> isCurrent(task));
         task.delegate = delegate;
         delegate.whenComplete((result, failure) -> finished(task, result, failure));
         // A cancellation that raced the assignment above found no delegate to cancel.
@@ -115,6 +125,8 @@ final class ControllerPathScheduler implements AutoCloseable {
     }
 
     private void finished(Task task, PathResult result, Throwable failure) {
+        task.request = null;
+        task.delegate = null;
         List<Task> ready;
         synchronized (this) {
             running--;
@@ -127,8 +139,10 @@ final class ControllerPathScheduler implements AutoCloseable {
     }
 
     private static void cancelDetached(Task task) {
+        task.request = null;
         task.publishCancellation();
-        if (task.delegate != null) task.delegate.cancel(true);
+        CompletableFuture<PathResult> delegate = task.delegate;
+        if (delegate != null) delegate.cancel(true);
     }
 
     synchronized int deferredCount() {
@@ -154,7 +168,7 @@ final class ControllerPathScheduler implements AutoCloseable {
 
     private final class Task extends CompletableFuture<PathResult> implements Comparable<Task> {
         private final Object key;
-        private final NavigationRequest request;
+        private volatile NavigationRequest request;
         private final int priority;
         private final long sequence;
         private volatile CompletableFuture<PathResult> delegate;

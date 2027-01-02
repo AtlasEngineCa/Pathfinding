@@ -6,10 +6,14 @@ import ca.atlasengine.pathfinding.event.RouteReplanEvent;
 import ca.atlasengine.pathfinding.internal.adaptive.NavigationPlanParity;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshHandle;
 import ca.atlasengine.pathfinding.internal.adaptive.SharedMeshRequest;
+import ca.atlasengine.pathfinding.internal.metrics.NavigationMetrics;
 import ca.atlasengine.pathfinding.metrics.NavigationMetricsSnapshot;
 import ca.atlasengine.pathfinding.profile.NavigationMode;
 import ca.atlasengine.pathfinding.profile.NavigationProfile;
 import ca.atlasengine.pathfinding.result.PathNode;
+import ca.atlasengine.pathfinding.result.PathResult;
+import ca.atlasengine.pathfinding.result.PathStatus;
+import ca.atlasengine.pathfinding.result.PathStop;
 import ca.atlasengine.pathfinding.search.NavigationRequest;
 import net.minestom.server.coordinate.Point;
 import net.minestom.server.coordinate.Pos;
@@ -25,8 +29,10 @@ import org.junit.jupiter.api.Test;
 import java.lang.management.ManagementFactory;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.SplittableRandom;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -859,6 +865,115 @@ class NavigationSystemTest {
             assertEquals(1, navigation.activeBlockChangeControllers());
             controller.close();
             assertEquals(0, navigation.activeBlockChangeControllers());
+        } finally {
+            mob.remove();
+        }
+    }
+
+    @Test
+    void acceptPendingDiscardsResultComputedForPreviousInstance(Env env) {
+        Instance worldA = TestWorlds.loadedFlat(env, 1);
+        Instance worldB = TestWorlds.loadedFlat(env, 1);
+        EntityCreature mob = TestWorlds.spawn(worldA, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
+        List<CompletableFuture<PathResult>> searches = new ArrayList<>();
+        List<NavigationRequest> submittedRequests = new ArrayList<>();
+        List<NavigationEvent> computedEvents = new CopyOnWriteArrayList<>();
+        EntityNavigationController controller = new EntityNavigationController(
+                mob,
+                ControllerConfig.builder().autoTick(false).build(),
+                new NavigationMetrics(),
+                (key, request, priority) -> {
+                    submittedRequests.add(request);
+                    CompletableFuture<PathResult> future = new CompletableFuture<>();
+                    searches.add(future);
+                    return future;
+                },
+                new ControllerSchedulingOptions(8, 1, 600, 20));
+        controller.eventSink(new NavigationEventSink() {
+            @Override
+            public boolean listening(Class<? extends NavigationEvent> type) {
+                return type == PathComputedEvent.class;
+            }
+
+            @Override
+            public void emit(NavigationEvent event) {
+                computedEvents.add(event);
+            }
+        });
+        try {
+            controller.moveTo(new Pos(8.5, 40, 0.5));
+            assertEquals(1, searches.size());
+            assertEquals(worldA, submittedRequests.getFirst().blocks());
+            assertEquals(NavigationState.COMPUTING, controller.state());
+
+            // Entity moves to a different instance while the worldA search is in flight.
+            mob.setInstance(worldB, new Pos(0.5, 40, 0.5)).join();
+
+            List<PathNode> worldANodes = List.of(
+                    new PathNode(0.5, 40, 0.5, PathNode.Movement.WALK, 0, 40, 0),
+                    new PathNode(4.5, 40, 0.5, PathNode.Movement.WALK, 4, 40, 0),
+                    new PathNode(8.5, 40, 0.5, PathNode.Movement.WALK, 8, 40, 0));
+            searches.getFirst().complete(new PathResult(
+                    PathStatus.FOUND, worldANodes, 3, 12, List.of(), PathStop.REACHED));
+
+            controller.tick();
+
+            assertTrue(controller.nodes().isEmpty(),
+                    "in-flight search from previous instance must be discarded");
+            assertEquals(NavigationState.COMPUTING, controller.state());
+            assertTrue(computedEvents.isEmpty(),
+                    "discarded cross-instance search must not emit PathComputedEvent");
+            assertEquals(2, searches.size(),
+                    "discarding a stale cross-instance result must trigger a fresh search");
+            assertEquals(worldB, submittedRequests.get(1).blocks(),
+                    "replacement search must target the new instance");
+        } finally {
+            controller.close();
+            if (!mob.isRemoved()) mob.remove();
+        }
+    }
+
+    @Test
+    void batchBlockChangesOnShortRouteDistinguishMissesAndHits(Env env) {
+        Instance instance = TestWorlds.loadedFlat(env, 1);
+        EntityCreature mob = TestWorlds.spawn(instance, EntityType.ZOMBIE, new Pos(0.5, 40, 0.5));
+        try (NavigationSystem navigation = NavigationSystem.create(NavigationConfig.builder()
+                .parallelism(1).queueCapacity(8).build())) {
+            EntityNavigationController controller = navigation.controller(mob, TestWorlds.MANUAL);
+            controller.moveTo(new Pos(10.5, 40, 0.5));
+            TestWorlds.awaitRoute(env, controller);
+            assertTrue(controller.nodes().size() > 1 && controller.nodes().size() < 32,
+                    () -> "expected short (<32) route, got " + controller.nodes().size());
+
+            int generation = controller.generation();
+
+            // Multi-block batch well outside the route envelope (RandomAccess list).
+            List<Point> missBatch = List.of(
+                    new Vec(40, 40, 40),
+                    new Vec(41, 40, 40),
+                    new Vec(-20, 40, -20),
+                    new Vec(5, 55, 0));
+            navigation.notifyBlocksChanged(instance, missBatch);
+            controller.tick();
+            assertEquals(generation, controller.generation(),
+                    "non-overlapping batch on a <32-node route must not trigger replan");
+
+            // Non-RandomAccess collection that misses completely.
+            LinkedList<Point> linkedMiss = new LinkedList<>(missBatch);
+            navigation.notifyBlocksChanged(instance, linkedMiss);
+            controller.tick();
+            assertEquals(generation, controller.generation(),
+                    "non-RandomAccess miss batch must not trigger replan");
+
+            // Multi-block batch whose final entry crosses the short route.
+            List<Point> hitBatch = new ArrayList<>(missBatch);
+            hitBatch.add(new Vec(5, 40, 0));
+            navigation.notifyBlocksChanged(instance, hitBatch);
+            controller.tick();
+            assertEquals(generation + 1, controller.generation(),
+                    "overlapping batch on a <32-node route must trigger replan");
+
+            controller.close();
         } finally {
             mob.remove();
         }

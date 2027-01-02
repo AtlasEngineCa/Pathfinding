@@ -43,10 +43,11 @@ public final class BlockAvoidanceInfluence implements NavigationInfluence {
             this.avoided.set(block.id());
         }
         this.avoidsAir = this.avoided.get(Block.AIR.id());
-        this.hit = forbidden ? InfluenceResult.forbidden() : InfluenceResult.penalty(penalty);
+        double canonicalPenalty = BlockCells.positiveZero(penalty);
+        this.hit = forbidden ? InfluenceResult.forbidden() : InfluenceResult.penalty(canonicalPenalty);
         this.radius = radius;
         this.forbidden = forbidden;
-        this.penalty = penalty;
+        this.penalty = canonicalPenalty;
     }
 
     @Override

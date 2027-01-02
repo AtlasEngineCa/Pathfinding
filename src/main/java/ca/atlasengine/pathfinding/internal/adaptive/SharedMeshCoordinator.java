@@ -199,22 +199,31 @@ public final class SharedMeshCoordinator implements AutoCloseable {
     }
 
     /** Applies idle target expiry, demotion hysteresis, and empty-region cleanup. */
-    public synchronized void tick(long currentTick) {
+    public void tick(long currentTick) {
         if (currentTick < 0) throw new IllegalArgumentException("currentTick");
-        if (closed) return;
-        Iterator<Region> iterator = regions.values().iterator();
-        while (iterator.hasNext()) {
-            Region region = iterator.next();
-            boolean graphChanged = expireIdleTargets(region, currentTick);
-            long idleTicks = currentTick - region.lastRequestTick;
-            if (region.certifying() && region.activeMembers < config.retentionRequests()
-                    && idleTicks >= config.targetIdleTicks()) {
-                region.demote();
-            } else if (graphChanged && region.certifying()) {
-                region.rebuild();
+        List<PendingRebuild> rebuilds = null;
+        synchronized (this) {
+            if (closed) return;
+            Iterator<Region> iterator = regions.values().iterator();
+            while (iterator.hasNext()) {
+                Region region = iterator.next();
+                boolean graphChanged = expireIdleTargets(region, currentTick);
+                long idleTicks = currentTick - region.lastRequestTick;
+                if (region.activeMembers == 0 && idleTicks >= config.regionIdleTicks()) {
+                    iterator.remove();
+                    continue;
+                }
+                if (region.certifying() && region.activeMembers < config.retentionRequests()
+                        && idleTicks >= config.targetIdleTicks()) {
+                    region.demote();
+                } else if (graphChanged && region.certifying() && !region.rebuilding) {
+                    region.rebuilding = true;
+                    if (rebuilds == null) rebuilds = new ArrayList<>();
+                    rebuilds.add(new PendingRebuild(region, region.snapshot()));
+                }
             }
-            if (region.activeMembers == 0 && idleTicks >= config.regionIdleTicks()) iterator.remove();
         }
+        runRebuilds(rebuilds);
     }
 
     private boolean expireIdleTargets(Region region, long currentTick) {
@@ -315,15 +324,23 @@ public final class SharedMeshCoordinator implements AutoCloseable {
     }
 
     /** Removes every membership and target field for a despawned target. */
-    public synchronized void removeTarget(Object targetKey) {
+    public void removeTarget(Object targetKey) {
         if (targetKey == null) return;
-        releaseActorsIf(membership -> membership.target.targetKey.equals(targetKey));
-        for (Region region : regions.values()) {
-            List<TargetNode> dropped = region.targets.keySet().stream()
-                    .filter(target -> target.targetKey.equals(targetKey))
-                    .toList();
-            if (region.forgetAll(dropped)) region.rebuild();
+        List<PendingRebuild> rebuilds = null;
+        synchronized (this) {
+            releaseActorsIf(membership -> membership.target.targetKey.equals(targetKey));
+            for (Region region : regions.values()) {
+                List<TargetNode> dropped = region.targets.keySet().stream()
+                        .filter(target -> target.targetKey.equals(targetKey))
+                        .toList();
+                if (region.forgetAll(dropped) && region.certifying() && !region.rebuilding) {
+                    region.rebuilding = true;
+                    if (rebuilds == null) rebuilds = new ArrayList<>();
+                    rebuilds.add(new PendingRebuild(region, region.snapshot()));
+                }
+            }
         }
+        runRebuilds(rebuilds);
     }
 
     /** Invalidates retained topology for one world after relevant block changes. */
@@ -387,7 +404,7 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         synchronized (this) {
             if (closed || region.worldRevision != worldRevision
                     || plan == null || !plan.usable()
-                    || !regions.containsValue(region)
+                    || regions.get(region.key) != region
                     || !region.targets.containsKey(target)
                     || !NavigationPlanParity.requestCompatible(request, plan)) return;
             // Retain one canonical plan per destination class. Every request that
@@ -408,10 +425,16 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             region.rebuilding = true;
             snapshot = region.snapshot();
         }
-        // Reverse Dijkstra runs outside the monitor so a promotion cannot stall
-        // the tick thread. The publish discards the result unless the region is
-        // still the one it was computed for, at the same world revision and
-        // promotion state, with no intervening topology change.
+        runRebuild(region, snapshot);
+    }
+
+    /**
+     * Runs reverse Dijkstra outside the monitor so neither promotions nor
+     * target expiry can stall the tick thread. The publish discards a result
+     * unless the region is still the one it was computed for, at the same
+     * world revision and promotion state, with no intervening topology change.
+     */
+    private void runRebuild(Region region, RebuildSnapshot snapshot) {
         try {
             while (snapshot != null) {
                 snapshot = publishRebuild(region, snapshot, computeRebuild(snapshot));
@@ -424,12 +447,31 @@ public final class SharedMeshCoordinator implements AutoCloseable {
         }
     }
 
+    private void runRebuilds(List<PendingRebuild> rebuilds) {
+        if (rebuilds == null) return;
+        for (int i = 0; i < rebuilds.size(); i++) {
+            PendingRebuild pending = rebuilds.get(i);
+            try {
+                runRebuild(pending.region(), pending.snapshot());
+            } catch (RuntimeException | Error failure) {
+                synchronized (this) {
+                    for (int remaining = i + 1; remaining < rebuilds.size(); remaining++) {
+                        rebuilds.get(remaining).region().rebuilding = false;
+                    }
+                }
+                throw failure;
+            }
+        }
+    }
+
     /** Installs one result and returns the next snapshot if the region moved. */
     private synchronized RebuildSnapshot publishRebuild(
             Region region, RebuildSnapshot snapshot, RebuildResult result) {
-        if (!closed && regions.containsValue(region)) {
+        if (!closed && regions.get(region.key) == region) {
             region.publish(snapshot, result);
-            if (region.topologyVersion != snapshot.version()) return region.snapshot();
+            if (region.topologyVersion != snapshot.version() && region.certifying()) {
+                return region.snapshot();
+            }
         }
         region.rebuilding = false;
         return null;
@@ -550,12 +592,6 @@ public final class SharedMeshCoordinator implements AutoCloseable {
                     ? Optional.empty() : Optional.of(published.plan());
         }
 
-        /** Rebuilds in place, for callers that already hold the monitor. */
-        void rebuild() {
-            RebuildSnapshot snapshot = snapshot();
-            publish(snapshot, computeRebuild(snapshot));
-        }
-
         RebuildSnapshot snapshot() {
             return new RebuildSnapshot(
                     topologyVersion, worldRevision, certifying(),
@@ -652,6 +688,9 @@ public final class SharedMeshCoordinator implements AutoCloseable {
             if (changed) invalidate();
             return changed;
         }
+    }
+
+    private record PendingRebuild(Region region, RebuildSnapshot snapshot) {
     }
 
     /** One composition and the individual A* certificate that proved it. */
